@@ -7,6 +7,11 @@ on:
         required: true
         default: false
         type: boolean
+      staging_run_id:
+        description: "Optional: Run-ID eines bereits erfolgreich vorbereiteten AT-Staging-Artefakts (nur mit publish=true)"
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -14,13 +19,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main' && inputs.staging_run_id == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 330
     permissions:
-      contents: write
+      contents: read
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - name: Diskvorprüfung, reproduzierbare Quelle
@@ -31,7 +36,7 @@ jobs:
           python3 -m venv .venv
           . .venv/bin/activate
           pip install --no-cache-dir -r requirements.txt
-          python -m unittest test_itosm_codec.py test_v2_stage.py
+          python -m unittest test_itosm_codec.py test_v2_stage.py test_publisher_release_repair.py
           curl --fail --location --retry 4 --retry-delay 4 --max-filesize 1000000000 https://download.geofabrik.de/europe/austria-261229.osm.pbf -o austria-261229.osm.pbf
           md5sum -c source.md5
           sha256sum -c source.sha256
@@ -55,12 +60,75 @@ jobs:
           cat AT-20261229/audit.json >> "$GITHUB_STEP_SUMMARY"
           cat AT-20261229-grouped/summary.json >> "$GITHUB_STEP_SUMMARY"
           cat AT-20261229-grouped/audit.json >> "$GITHUB_STEP_SUMMARY"
-      - name: Freigabe auf ausdrücklich gesetzten Schalter
+      # Only temporarily keep the already audited release staging. This is
+      # recovery data, not a second map distribution channel or cache.
+      - name: Geprüftes Staging für Publish-Retry sichern (1 Tag)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: at-20261229-v2-verified
+          path: AT-20261229-v2/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    if: always() && !cancelled() && github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main' && inputs.publish == true && (needs.prepare.result == 'success' || (needs.prepare.result == 'skipped' && inputs.staging_run_id != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Wiederverwendetes Staging eindeutig diesem Repository und Workflow zuordnen
+        if: inputs.staging_run_id != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RUN_ID: ${{ inputs.staging_run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os,re,subprocess
+          rid=os.environ['STAGING_RUN_ID']
+          if not re.fullmatch(r'[1-9][0-9]{0,19}',rid): raise SystemExit('Ungültige Staging-Run-ID')
+          base='repos/InterTakt/maps-europe/actions/runs/'+rid
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          run=api(base)
+          if (str(run['id'])!=rid or run['repository']['full_name'].lower()!='intertakt/maps-europe' or
+              run.get('head_branch')!='main' or run.get('event')!='workflow_dispatch' or run.get('status')!='completed' or
+              run.get('path') not in ('.github/workflows/prepare-austria.yml','.github/workflows/prepare-austria.yml@refs/heads/main')):
+              raise SystemExit('Staging stammt nicht vom abgeschlossenen Österreich-Workflow auf main')
+          jobs=api(base+'/jobs?per_page=100')['jobs']
+          if not any(j['name']=='prepare' and j['conclusion']=='success' for j in jobs):
+              raise SystemExit('Kein erfolgreicher Aufbereitungsjob')
+          artifacts=api(base+'/artifacts?per_page=100')['artifacts']
+          selected=[a for a in artifacts if a['name']=='at-20261229-v2-verified' and not a['expired']]
+          if len(selected)!=1 or not 0<selected[0]['size_in_bytes']<=1024**3:
+              raise SystemExit('Kein eindeutiges frisches Staging-Artefakt für Österreich')
+          print('VERIFIED STAGING RUN',rid,'ARTIFACT',selected[0]['id'])
+          PY
+      - name: Vorbereiteten, geprüften Snapshot laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: at-20261229-v2-verified
+          path: AT-20261229-v2
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: ${{ inputs.staging_run_id || github.run_id }}
+      - name: Vollständigen V2-Publikationsaudit nach Artifact-Download wiederholen
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -u publish-country-maps-v2.py AT-20261229-v2
+      - name: Repository-beschränkte Freigabe auf ausdrücklich gesetzten Schalter
         if: inputs.publish == true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          . .venv/bin/activate
-          python -u publish-country-maps-v2.py AT-20261229-v2 --publish
+          python3 -u publish-country-maps-v2.py AT-20261229-v2 --publish
