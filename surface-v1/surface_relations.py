@@ -1,0 +1,82 @@
+# surface_relations.py -- dependency-free reconstruction; exact OSM node IDs.
+import math
+SURFACE_KEYS={'natural','waterway','landuse','leisure','building','amenity','tourism'}
+def selected(tags):
+    return tags.get('type')=='multipolygon' and any(k in tags for k in SURFACE_KEYS)
+def kind(tags):
+    if tags.get('natural')=='water' or tags.get('waterway')=='riverbank' or tags.get('landuse')=='reservoir':return 'wasser'
+    if tags.get('leisure') in ('park','garden','pitch','recreation_ground') or tags.get('landuse') in ('grass','forest','recreation_ground','cemetery','village_green','meadow') or tags.get('natural') in ('wood','grassland','scrub'):return 'gruen'
+    if tags.get('building') and tags.get('building') not in ('no','ruins'):return 'gebaeude'
+    return None
+def need(test,msg):
+    if not test:raise ValueError(msg)
+def chains(segments):
+    """Join only exact shared endpoint IDs, not geographic proximity."""
+    from collections import defaultdict
+    ends=defaultdict(list);remaining={};closed=[]
+    for ident,refs in segments:
+        need(len(refs)>=2 and ident not in remaining,'Invalid/duplicate multipolygon way')
+        refs=list(refs)
+        if refs[0]==refs[-1]:
+            need(len(refs)>=4 and len(set(refs[:-1]))>=3,'Degenerate closed ring');closed.append(refs);continue
+        remaining[ident]=refs;ends[refs[0]].append(ident);ends[refs[-1]].append(ident)
+    need(all(len(ids)==2 for ids in ends.values()),'Unclosed or branching multipolygon ring')
+    while remaining:
+        ident=next(iter(remaining));ring=remaining.pop(ident)
+        while ring[-1]!=ring[0]:
+            candidates=[i for i in ends[ring[-1]] if i in remaining]
+            need(len(candidates)==1,'Ambiguous multipolygon continuation')
+            refs=remaining.pop(candidates[0])
+            if refs[0]!=ring[-1]:refs.reverse()
+            need(refs[0]==ring[-1],'Disconnected way')
+            ring.extend(refs[1:])
+        need(len(ring)>=4 and len(set(ring[:-1]))>=3,'Degenerate reconstructed ring')
+        closed.append(ring)
+    return closed
+def xy_ring(refs,nodes):
+    try:pts=[nodes[n] for n in refs]
+    except KeyError as e:raise ValueError('Missing multipolygon node '+str(e.args[0])) from e
+    need(all(len(p)==2 and all(math.isfinite(v) for v in p) for p in pts),'Invalid coordinates')
+    need(pts[0]==pts[-1] and len(set(map(tuple,pts[:-1])))>=3,'Invalid closed coordinates')
+    x0,y0=pts[0];area=sum((a[0]-x0)*(b[1]-y0)-(b[0]-x0)*(a[1]-y0) for a,b in zip(pts,pts[1:]))
+    need(abs(area)>1e-18,'Zero-area multipolygon')
+    return pts,abs(area)
+def inside(p,ring):
+    # Strict containment: touching an edge is not a valid unambiguous hole.
+    inside_=False
+    for a,b in zip(ring,ring[1:]):
+        cross=(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0])
+        if abs(cross)<=1e-16 and min(a[0],b[0])<=p[0]<=max(a[0],b[0]) and min(a[1],b[1])<=p[1]<=max(a[1],b[1]):return False
+        if (a[1]>p[1])!=(b[1]>p[1]) and p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0]:inside_=not inside_
+    return inside_
+def polygons(relation,ways,nodes):
+    outer=[];inner=[];seen=set()
+    for m in relation['members']:
+        role=m['role']
+        if m['type']=='node' and role in ('label','admin_centre'):
+            need(m['ref'] in nodes,'Missing multipolygon label node');continue
+        need(m['type']=='way' and role in ('outer','inner',''),'Unsupported multipolygon member type/role')
+        ref=m['ref'];need(ref not in seen and ref in ways,'Missing or duplicate member way '+str(ref));seen.add(ref)
+        (inner if role=='inner' else outer).append((ref,ways[ref]))
+    need(bool(outer),'Multipolygon has no outer ring')
+    rings=[xy_ring(r,nodes) for r in chains(outer)]
+    parts=[{'outer':pts,'inner':[]} for pts,_area in rings];areas=[area for _pts,area in rings]
+    for h in chains(inner):
+        pts,_=xy_ring(h,nodes)
+        # Candidate outer must contain all vertices; smallest containing outer
+        # assigns nested islands deterministically. Prep audit additionally
+        # verifies complete polygon topology with Shapely.
+        possible=[i for i,x in enumerate(parts) if all(inside(p,x['outer']) for p in pts[:-1])]
+        need(bool(possible),'Hole outside all outer rings')
+        parts[min(possible,key=lambda i:areas[i])]['inner'].append(pts)
+    return parts
+def delta_ring(pts,origin,scale=1000000):
+    ints=[]
+    for x,y in pts[:-1]:
+        p=(round(x*scale)-origin[0],round(y*scale)-origin[1])
+        if not ints or p!=ints[-1]:ints.append(p)
+    if len(set(ints))<3:return None
+    out=list(ints[0])
+    for a,b in zip(ints,ints[1:]):out.extend((b[0]-a[0],b[1]-a[1]))
+    return out
+
