@@ -42,6 +42,20 @@ class Repair(unittest.TestCase):
             args=cmd.call_args.args[0];self.assertTrue(args[-1].startswith('https://uploads.github.com/repos/InterTakt/maps-europe/releases/42/assets?name='))
             self.assertNotIn('test_token',' '.join(args));self.assertNotIn('--location',args)
             self.assertIn('Authorization: Bearer test_token',cmd.call_args.kwargs['input'])
+    def test_opaque_installation_token_punctuation_is_literal_header(self):
+        response=mod.subprocess.CompletedProcess([],0,json.dumps(self.asset)+'\n201','')
+        for token in ('ghs_a.b.c+/-_=~','opaque."\\token:with;punctuation'):
+            with self.subTest(token='fixture'),patch.dict(os.environ,{'GH_TOKEN':token},clear=True),patch.object(mod.subprocess,'run',return_value=response) as cmd:
+                self.assertEqual(mod.upload_by_id(mod.REPO,42,self.path),self.asset)
+                args=cmd.call_args.args[0]
+                self.assertIn('@-',args);self.assertNotIn('--config',args)
+                self.assertNotIn(token,' '.join(args))
+                self.assertEqual(cmd.call_args.kwargs['input'],'Authorization: Bearer '+token+'\n')
+    def test_reject_whitespace_control_and_nonascii_before_any_upload(self):
+        for token in ('','a b','a\tb','a\r\nX-Injected: yes','a\x7fb','a\u00e4'):
+            with self.subTest(token='fixture'),patch.dict(os.environ,{'GH_TOKEN':token},clear=True),patch.object(mod.subprocess,'run',side_effect=AssertionError('no upload')):
+                with self.assertRaisesRegex(ValueError,'Ungültiger Workflow-Token'):
+                    mod.upload_by_id(mod.REPO,42,self.path)
     def test_upload_recovered_after_transport_failure(self):
         state={self.path.name:self.asset}
         with patch.object(mod,'asset_map',side_effect=[{},state,state]),patch.object(mod,'upload_by_id',side_effect=mod.RemoteError('network',0,True)) as put,patch.object(mod.time,'sleep'):
