@@ -1,0 +1,62 @@
+name: InterTakt Österreich – Karten vorbereiten
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Vollständig verifizierte Rechtecke publizieren (Rand bleibt offen)"
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: prepare-austria-20261229
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Diskvorprüfung, reproduzierbare Quelle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(df --output=avail -B1 . | tail -1)" -ge 10737418240
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          curl --fail --location --retry 4 --retry-delay 4 --max-filesize 1000000000 https://download.geofabrik.de/europe/austria-261229.osm.pbf -o austria-261229.osm.pbf
+          md5sum -c source.md5
+          sha256sum -c source.sha256
+          echo '64254d2b4cb9a3c7fb1d9ad9c5c2ce2184c0d632c921d1877a0d2a9139d22248  austria.poly' | sha256sum -c -
+      - name: Aufbereitung und unabhängiger Audit
+        shell: bash
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          ulimit -n 16384
+          python -u prepare-country-maps.py austria-261229.osm.pbf --poly austria.poly --out AT-20261229 --country AT --continent Europa --source-url https://download.geofabrik.de/europe/austria-261229.osm.pbf --release-tag karten-2026-12-29-at
+          python -u audit-country-maps.py AT-20261229
+          python -u merge-rectangles.py AT-20261229 AT-20261229-grouped
+          python -u publish-country-maps.py AT-20261229-grouped
+          cat AT-20261229/summary.json >> "$GITHUB_STEP_SUMMARY"
+          cat AT-20261229/audit.json >> "$GITHUB_STEP_SUMMARY"
+          cat AT-20261229-grouped/summary.json >> "$GITHUB_STEP_SUMMARY"
+          cat AT-20261229-grouped/audit.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Freigabe auf ausdrücklich gesetzten Schalter
+        if: inputs.publish == true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python -u publish-country-maps.py AT-20261229-grouped --publish
