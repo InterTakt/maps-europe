@@ -4,6 +4,9 @@ import json,sys,collections,time
 from pathlib import Path
 import osmium
 from shapely.geometry import Polygon,MultiPolygon
+from shapely import make_valid
+from shapely.ops import unary_union
+from shapely.validation import explain_validity
 from surface_relations import selected,kind,polygons
 p=sys.argv[1];t=time.time();relations=[];all_kinds=collections.Counter();wids=set();nids=set()
 for r in osmium.FileProcessor(p,osmium.osm.RELATION):
@@ -23,16 +26,31 @@ nodes={}
 for n in osmium.FileProcessor(p,osmium.osm.NODE):
     if n.id in nids and n.location.valid():nodes[n.id]=(n.location.lon,n.location.lat)
 print('NODES',len(nodes),'of',len(nids),'elapsed',round(time.time()-t),flush=True)
-fail=[];valid=[];special={};errors=collections.Counter()
+fail=[];valid=[];special={};errors=collections.Counter();repairs=[]
 for r in relations:
     try:
         pp=polygons(r,ways,nodes);shapes=[Polygon(x['outer'],x['inner']) for x in pp];g=shapes[0] if len(shapes)==1 else MultiPolygon(shapes)
-        if g.is_empty or not g.is_valid:raise ValueError('invalid shapely topology')
+        if g.is_empty:raise ValueError('empty source geometry')
+        if not g.is_valid:
+            reason=explain_validity(g)
+            # GEOS linework polygonization preserves original edges and split intersections.
+            # Only the derived render/coverage geometry is normalized; raw OSM ID/member arrays never change.
+            fixed=make_valid(g,method='linework')
+            def areas(v):
+                if v.geom_type=='Polygon':return [v]
+                if v.geom_type in ('MultiPolygon','GeometryCollection'):return [p for a in v.geoms for p in areas(a)]
+                return []
+            pieces=areas(fixed)
+            if not pieces:raise ValueError('no polygonal area after linework normalization')
+            shape=unary_union(pieces)
+            if shape.is_empty or not shape.is_valid or shape.geom_type not in ('Polygon','MultiPolygon'):raise ValueError('invalid normalized polygon')
+            repairs.append({'id':r['id'],'reason':reason,'original_area':g.area,'normalized_area':shape.area,'parts':len(pieces),'bounds':shape.bounds})
+            g=shape
         valid.append(r['id'])
         if r['id'] in (65901,32484):special[r['id']]={'parts':len(pp),'outer_nodes':sum(len(x['outer']) for x in pp),'holes':sum(len(x['inner']) for x in pp),'bounds':g.bounds}
     except (ValueError,KeyError) as e:
-        msg=str(e);errors[msg.split(' '+str(r['id']))[0].split(' ')[0]]+=1;fail.append({'id':r['id'],'tags':r['tags'],'error':msg})
-result={'all_relation_types':dict(all_kinds),'water_relations':len(relations),'valid':len(valid),'invalid':len(fail),'errors':dict(errors),'special':special,'failures':fail,'elapsed':round(time.time()-t)}
+        msg=str(e);errors[msg.split(' '+str(r['id']))[0].split(' ')[0]]+=1;fail.append({'id':r['id'],'tags':r['tags'],'error':msg,'nonstandard_members':[m for m in r['members'] if not (m['type']=='way' and m['role'] in ('outer','inner','')) and not (m['type']=='node' and m['role'] in ('label','admin_centre'))]})
+result={'all_relation_types':dict(all_kinds),'water_relations':len(relations),'valid':len(valid),'invalid':len(fail),'errors':dict(errors),'special':special,'failures':fail,'repairs':repairs,'elapsed':round(time.time()-t)}
 summary={k:v for k,v in result.items() if k!='failures'}
 print(json.dumps(summary,ensure_ascii=False),flush=True)
 print('Invalid examples:',json.dumps(fail[:20],ensure_ascii=False),flush=True)
