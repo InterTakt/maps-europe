@@ -2,7 +2,7 @@ name: Österreich Wasserflächen – Quellenprüfung
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/audit-austria-water.yml']
+    paths: ['.github/workflows/audit-austria-water.yml', 'surface-v1/preflight.py']
   workflow_dispatch:
 permissions:
   contents: read
