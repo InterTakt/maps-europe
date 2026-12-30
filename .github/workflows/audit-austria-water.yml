@@ -1,0 +1,48 @@
+name: Österreich Wasserflächen – Quellenprüfung
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-austria-water.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: audit-austria-water-source
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Exakten Datensatz herunterladen und prüfen
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          curl --fail --location --retry 4 --retry-delay 4 --max-filesize 1000000000 https://download.geofabrik.de/europe/austria-261229.osm.pbf -o austria-261229.osm.pbf
+          md5sum -c source.md5
+          sha256sum -c source.sha256
+          echo '64254d2b4cb9a3c7fb1d9ad9c5c2ce2184c0d632c921d1877a0d2a9139d22248  austria.poly' | sha256sum -c -
+      - name: Echte Wasser-Relationen, Mitglieder und Topologie prüfen
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python -u surface-v1/preflight.py austria-261229.osm.pbf
+          cat water-summary.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Prüfbericht sichern
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: at-water-audit
+          path: |
+            water-preflight.json
+            water-summary.json
+          retention-days: 1
+          if-no-files-found: warn
