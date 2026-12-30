@@ -1,0 +1,62 @@
+name: InterTakt Österreich – Wasseredition (geprüftes Staging)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/prepare-austria-surface.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prepare-austria-surface-20261229
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Pinned source and syntax / fixture verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(df --output=avail -B1 . | tail -1)" -ge 10737418240
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          python -m compileall -q surface-v1
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_surface_stage.py
+          curl --fail --location --retry 4 --retry-delay 4 --max-filesize 1000000000 https://download.geofabrik.de/europe/austria-261229.osm.pbf -o austria-261229.osm.pbf
+          md5sum -c source.md5
+          sha256sum -c source.sha256
+          echo '64254d2b4cb9a3c7fb1d9ad9c5c2ce2184c0d632c921d1877a0d2a9139d22248  austria.poly' | sha256sum -c -
+      - name: Source-exact water preparation and independent audit
+        shell: bash
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          ulimit -n 16384
+          python -u surface-v1/prepare-water.py austria-261229.osm.pbf --poly austria.poly --out AT-surface --country AT --continent Europa --source-url https://download.geofabrik.de/europe/austria-261229.osm.pbf --release-tag karten-2026-12-29-at-surface-mp-v1
+          python -u surface-v1/audit-water.py AT-surface --pbf austria-261229.osm.pbf
+          python -u surface-v1/merge-water.py AT-surface AT-surface-grouped
+          python -u surface-v1/compact-water.py AT-surface-grouped AT-surface-v3
+          python -u surface-v1/verify-v3-stage.py AT-surface-v3
+          cat AT-surface-v3/v3-local-proof.json >> "$GITHUB_STEP_SUMMARY"
+          cat AT-surface-v3/compact_conversion.json >> "$GITHUB_STEP_SUMMARY"
+          cat AT-surface/audit.json >> "$GITHUB_STEP_SUMMARY"
+          cat AT-surface-grouped/summary.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain verified v3 staging for controlled later publication
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: at-20261229-surface-mp-v1-v3-verified
+          path: AT-surface-v3/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
