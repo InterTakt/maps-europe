@@ -49,13 +49,33 @@ def inside(p,ring):
         if abs(cross)<=1e-16 and min(a[0],b[0])<=p[0]<=max(a[0],b[0]) and min(a[1],b[1])<=p[1]<=max(a[1],b[1]):return False
         if (a[1]>p[1])!=(b[1]>p[1]) and p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0]:inside_=not inside_
     return inside_
-def polygons(relation,ways,nodes):
-    outer=[];inner=[];seen=set()
+def relation_members(relation,relations=None,invert=False,ancestors=()):
+    """Expand true nested multipolygon members; alternate inner/outer parity.
+    The original raw relations and member roles are never mutated.
+    """
+    relations=relations or {}
+    rid=relation['id']
+    need(rid not in ancestors and len(ancestors)<12,'Cyclic or too deeply nested multipolygon')
     for m in relation['members']:
+        role=m['role'];typ=m['type'];ref=m['ref']
+        if typ=='node' and role in ('label','admin_centre'):
+            yield m;continue
+        need(role in ('outer','inner',''),'Unsupported multipolygon member role')
+        reversed_role=invert ^ (role=='inner')
+        if typ=='relation':
+            child=relations.get(ref)
+            need(child is not None and child.get('tags',{}).get('type')=='multipolygon','Missing or non-multipolygon nested relation '+str(ref))
+            yield from relation_members(child,relations,reversed_role,ancestors+(rid,))
+        else:
+            need(typ=='way','Unsupported multipolygon member type')
+            yield {'type':'way','ref':ref,'role':'inner' if reversed_role else 'outer'}
+
+def polygons(relation,ways,nodes,relations=None):
+    outer=[];inner=[];seen=set()
+    for m in relation_members(relation,relations):
         role=m['role']
-        if m['type']=='node' and role in ('label','admin_centre'):
+        if m['type']=='node':
             need(m['ref'] in nodes,'Missing multipolygon label node');continue
-        need(m['type']=='way' and role in ('outer','inner',''),'Unsupported multipolygon member type/role')
         ref=m['ref'];need(ref not in seen and ref in ways,'Missing or duplicate member way '+str(ref));seen.add(ref)
         (inner if role=='inner' else outer).append((ref,ways[ref]))
     need(bool(outer),'Multipolygon has no outer ring')
