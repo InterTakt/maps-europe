@@ -1,0 +1,64 @@
+name: InterTakt Österreich – geprüfte Wasseredition veröffentlichen
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-austria-surface.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-austria-surface-20261229
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Exakten erfolgreichen Quellen- und Staginglauf verifizieren
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe';rid=52849803331
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['id']==rid and run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']=='69bcbdb34371fb5ff3ca61891470603f2275bdb5'
+          assert run['status']=='completed' and run['conclusion']=='success' and run['path'].split('@')[0]=='.github/workflows/prepare-austria-surface.yml'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          assert any(j['id']==163604294339 and j['name']=='prepare' and j['conclusion']=='success' for j in jobs)
+          a=api(f'repos/{repo}/actions/artifacts/18283219924')
+          assert not a['expired'] and a['name']=='at-20261229-surface-mp-v1-v3-verified' and a['size_in_bytes']==588551059 and a['digest']=='sha256:17f7fae95641a2575ac1e092d237cf01d5dc47d710a492961f2c1a60e1b1a7e1'
+          assert a['workflow_run']['id']==rid
+          print('Pinned verified staging run and artifact confirmed.')
+          PY
+      - name: Geprüfte Wasseredition laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: at-20261229-surface-mp-v1-v3-verified
+          path: AT-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52849803331
+      - name: Vollständigen Audit nach Download wiederholen
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '384c091f7e6b0c4c2fedbc4c743b2d2832d4d3077134e4e17564fa64225518bb  AT-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/verify-v3-stage.py AT-surface-v3
+          python3 -u - <<'PY'
+          import json
+          p=json.load(open('AT-surface-v3/v3-local-proof.json'))
+          assert p['stageVerified'] and not p['public'] and p['edition']=='surface-mp-v1' and p['assets']==245 and p['bytes']==587424331 and p['wouldBeManifestSHA256']=='9356829900476272809b2031c704f92c84da49a8e04d3200563db26b61e45706' and p['excludedPartial']==347
+          PY
+      - name: Nur separate AT-V3-Edition veröffentlichen
+        shell: bash
+        run: python3 -u surface-v1/publish-water-v3.py AT-surface-v3 --publish
