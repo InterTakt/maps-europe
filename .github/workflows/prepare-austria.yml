@@ -1,9 +1,9 @@
-name: InterTakt Österreich – Karten vorbereiten
+name: InterTakt Österreich – kompakte Karten (ITOSM2)
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Vollständig verifizierte Rechtecke publizieren (Rand bleibt offen)"
+        description: "Verifizierte kompakte Rechtecke publizieren (Rand bleibt offen)"
         required: true
         default: false
         type: boolean
@@ -16,7 +16,7 @@ jobs:
   prepare:
     if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 350
     permissions:
       contents: write
     steps:
@@ -31,6 +31,7 @@ jobs:
           python3 -m venv .venv
           . .venv/bin/activate
           pip install --no-cache-dir -r requirements.txt
+          python -m unittest test_itosm_codec.py test_v2_stage.py
           curl --fail --location --retry 4 --retry-delay 4 --max-filesize 1000000000 https://download.geofabrik.de/europe/austria-261229.osm.pbf -o austria-261229.osm.pbf
           md5sum -c source.md5
           sha256sum -c source.sha256
@@ -47,6 +48,9 @@ jobs:
           python -u audit-country-maps.py AT-20261229
           python -u merge-rectangles.py AT-20261229 AT-20261229-grouped
           python -u publish-country-maps.py AT-20261229-grouped
+          python -u compact-country-stage.py AT-20261229-grouped AT-20261229-v2
+          python -u publish-country-maps-v2.py AT-20261229-v2
+          cat AT-20261229-v2/compact_conversion.json >> "$GITHUB_STEP_SUMMARY"
           cat AT-20261229/summary.json >> "$GITHUB_STEP_SUMMARY"
           cat AT-20261229/audit.json >> "$GITHUB_STEP_SUMMARY"
           cat AT-20261229-grouped/summary.json >> "$GITHUB_STEP_SUMMARY"
@@ -59,4 +63,4 @@ jobs:
         run: |
           set -euo pipefail
           . .venv/bin/activate
-          python -u publish-country-maps.py AT-20261229-grouped --publish
+          python -u publish-country-maps-v2.py AT-20261229-v2 --publish
