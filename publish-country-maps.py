@@ -70,11 +70,11 @@ def upload_by_id(repo,rid,path):
     # Direct, documented upload endpoint, never a draft tag lookup.
     # Keep credential out of argument list/logs; fixed HTTPS origin, no redirects.
     require(repo==REPO and type(rid) is int and rid>0,'Unzulässiges Uploadziel')
-    token=os.environ.get('GH_TOKEN','');require(bool(token) and all(c.isalnum() or c in '_-' for c in token),'Ungültiger Workflow-Token')
+    token=os.environ.get('GH_TOKEN','');require(bool(token) and all(0x21 <= ord(c) <= 0x7e for c in token),'Ungültiger Workflow-Token')
     path=Path(path).resolve();name=path.name;require(path.is_file() and re.fullmatch(r'[A-Za-z0-9._-]+',name),'Ungültiger Asset-Name')
     url=f'https://uploads.github.com/repos/{repo}/releases/{rid}/assets?'+urlencode({'name':name})
-    cfg='header = "Authorization: Bearer '+token+'"\n'
-    p=subprocess.run(['curl','-q','--proto','=https','--max-redirs','0','--silent','--show-error','--fail-with-body','--connect-timeout','30','--max-time','240','--request','POST','--header','Content-Type: application/octet-stream','--data-binary','@'+str(path),'--write-out','\n%{http_code}','--config','-',url],input=cfg,capture_output=True,text=True,check=False)
+    header='Authorization: Bearer '+token+'\n'
+    p=subprocess.run(['curl','-q','--proto','=https','--max-redirs','0','--silent','--show-error','--fail-with-body','--connect-timeout','30','--max-time','240','--request','POST','--header','Content-Type: application/octet-stream','--data-binary','@'+str(path),'--write-out','\n%{http_code}','--header','@-',url],input=header,capture_output=True,text=True,check=False)
     body,_,status=p.stdout.rpartition('\n');code=int(status) if status.isdigit() else 0
     if p.returncode or code!=201:
         # Retry only temporary network/5xx errors and only after checking
