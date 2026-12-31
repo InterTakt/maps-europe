@@ -1,0 +1,80 @@
+name: Europe batch 3 exact Bulgaria quarantine resume (audit only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/europe-batch3-bg-quarantine-resume.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: europe-batch3-20261229
+  cancel-in-progress: false
+jobs:
+  verify-md-and-bg-fixture:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Gate exact Moldova success, prior Bulgaria source failure and original fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe'
+          def runcheck(rid,sha,path,conclusion,jobs_expected):
+              run=api(f'repos/{repo}/actions/runs/{rid}')
+              assert run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']==sha and run['path'].split('@')[0]==path
+              assert run['status']=='completed' and run['conclusion']==conclusion
+              jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+              for jid,name,result in jobs_expected:
+                  assert any(j['id']==jid and j['name']==name and j['conclusion']==result for j in jobs)
+          def artifactcheck(aid,rid,name,sz,sha):
+              a=api(f'repos/{repo}/actions/artifacts/{aid}')
+              assert not a['expired'] and a['name']==name and a['size_in_bytes']==sz and a['digest']=='sha256:'+sha and a['workflow_run']['id']==rid
+          runcheck(52914412285,'81d8ad48e2561a331df2c3b5c14cc2a91e4b5bce','.github/workflows/europe-batch3-island-resume.yml','failure',[(163819315094,'verify-mt','success'),(163819486863,'is / stage','success'),(163824617337,'md / stage','success')])
+          artifactcheck(18310990206,52914412285,'MD-surface-europe-20261229',69720841,'ad4568288a6e497dcd682974e9f775f20b6aea9456a7258d0d56f3f4ceed6d92')
+          runcheck(52935442294,'f5eec224a9e11e28ba6783b1049f9370cc6831d2','.github/workflows/europe-batch3-connectivity-resume.yml','failure',[(163888365941,'verify-md','success'),(163888432374,'bg / stage','failure'),(163889106955,'sk','skipped')])
+          runcheck(52949903994,'6cf8ea92949b2c804aaa3edb31a87d6aeb0d1f75','.github/workflows/fixture-bulgaria-quarantine.yml','success',[(163936700528,'fixture','success')])
+          artifactcheck(18322997624,52949903994,'BG-original-unresolved',3259,'244670389c38f37da12b5150a38988acb3b761606455d8e75fd816e230267303')
+          print('Pinned predecessor, failure and original fixture confirmed.')
+          PY
+      - name: Download original source fixture only
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: BG-original-unresolved
+          path: fixture
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52949903994
+      - name: Prove exact raw quarantine and existing surface regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          echo '33cdce6178deab8009cb131c4341d39f550bc754211508f0238ece6f49b6526b  fixture/BG-original-unresolved.json' | sha256sum -c
+          PYTHONPATH=surface-v1 python surface-v1/test_bg_actual_quarantine.py fixture/BG-original-unresolved.json
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_surface_stage.py
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_europe_plan.py
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_release_shards.py
+  bg:
+    needs: verify-md-and-bg-fixture
+    if: needs.verify-md-and-bg-fixture.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: BG
+  sk:
+    needs: bg
+    if: needs.bg.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: SK
