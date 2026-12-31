@@ -34,7 +34,7 @@ def main(root,publish):
     if s.get('geometryComplete') is False:
         require(country=='BG' and m.get('geometryComplete') is False,'Ungeklärte Geometrie nicht ausdrücklich freigegeben')
         with licence.open('a',encoding='utf8') as f:
-            f.write('Bulgarien: 3 nicht eindeutig rekonstruierbare Wasserrelationen (OSM 18142180, 19437230, 19437231); Originalobjekte und Referenzen unverändert erhalten. Keine abgeleiteten Wasserflächen für diese Relationen. Geometrievollständigkeit: nein; siehe unresolvedGeometry im Länderkatalog.\\n')
+            f.write('Bulgarien: 3 nicht eindeutig rekonstruierbare Wasserrelationen (OSM 18142180, 19437230, 19437231); Originalobjekte und Referenzen unverändert erhalten. Keine abgeleiteten Wasserflächen für diese Relationen. Geometrievollständigkeit: nein; siehe unresolvedGeometry im Länderkatalog.\n')
     entries=[{**{k:v for k,v in e.items() if k not in ('inputs','inputRawBytes','inputBytes','inputRecords','duplicateRecordsRemoved')},'land':country,'kontinent':'EU','repository':REPO} for e in m['pakete']]
     final={**m,'veroeffentlicht':True,'edition':'surface-mp-v1','sourcePin':pin,'land':country,'kontinent':'EU','downloadBytes':s['completeRectanglesBytes'],'cacheBytes':s['completeRectanglesBytes'],'unavailableCount':s['unavailableCount'],'pakete':entries}
     path=staging/('manifest-v3-'+country.lower()+'.json');path.write_text(json.dumps(final,ensure_ascii=False,separators=(',',':'))+'\n',encoding='utf8')
