@@ -1,0 +1,65 @@
+name: Europe batch 3 resume (MT verified → IS → MD → BG → SK; audit only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/europe-batch3-island-resume.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: europe-batch3-20261229
+  cancel-in-progress: false
+jobs:
+  verify-mt:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - name: Confirm exact prior Malta success, Iceland failure and independent source proof
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe';rid=52910409372
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']=='4dcf1a989d97df15c072233736e01077a323d39f' and run['path'].split('@')[0]=='.github/workflows/europe-batch3.yml'
+          assert run['status']=='completed' and run['conclusion']=='failure'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          for jid,name,result in [(163806239081,'verify-lt','success'),(163806303036,'mt / stage','success'),(163806749178,'is / stage','failure')]:
+              assert any(j['id']==jid and j['name']==name and j['conclusion']==result for j in jobs)
+          a=api(f'repos/{repo}/actions/artifacts/18307665689')
+          assert not a['expired'] and a['name']=='MT-surface-europe-20261229' and a['size_in_bytes']==6241640 and a['digest']=='sha256:0cca3086fae42302791716fa2c2d083721476060bcdf06c19367150294dc1631' and a['workflow_run']['id']==rid
+          proof=api(f'repos/{repo}/actions/runs/52914028598')
+          assert proof['head_sha']=='5bd47b95bb9a0dd4b49d4561bad2d0bc86150967' and proof['status']=='completed' and proof['conclusion']=='success'
+          assert any(j['id']==163818038427 and j['conclusion']=='success' for j in api(f'repos/{repo}/actions/runs/52914028598/jobs')['jobs'])
+          print('Prior exact Malta stage and independent Iceland direct source geometry proof retained.')
+          PY
+  is:
+    needs: verify-mt
+    if: needs.verify-mt.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: IS
+  md:
+    needs: is
+    if: needs.is.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: MD
+  bg:
+    needs: md
+    if: needs.md.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: BG
+  sk:
+    needs: bg
+    if: needs.bg.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: SK
