@@ -1,0 +1,89 @@
+name: InterTakt LI/SI – geprüfte Karteneditionen veröffentlichen
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-pilot-surface.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-pilot-surface-20261229
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Exakten erfolgreichen Zweiländer-Staginglauf verifizieren
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe';rid=52868555229
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['id']==rid and run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']=='d087ec620c72d8122605aa49c8cc8264b84280b5'
+          assert run['status']=='completed' and run['conclusion']=='success' and run['path'].split('@')[0]=='.github/workflows/pilot-li-si.yml'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          for jid,name in [(163667875635,'liechtenstein / stage'),(163668230603,'slowenien / stage')]:
+              assert any(j['id']==jid and j['name']==name and j['conclusion']=='success' for j in jobs)
+          for aid,name,size,digest in [
+              (18289723200,'LI-surface-pilot-20261229',1768120,'eb403e43eb883ac415e02b2d824e2edf31bb813cd62ded9e1ec33a386e14109f'),
+              (18292215339,'SI-surface-pilot-20261229',207227670,'b64a4853caa44220a1c2d8a7fa9e2d1f45ee4d906dc85fc1d1c9a176e958875a')]:
+              a=api(f'repos/{repo}/actions/artifacts/{aid}')
+              assert not a['expired'] and a['name']==name and a['size_in_bytes']==size and a['digest']=='sha256:'+digest
+              assert a['workflow_run']['id']==rid
+          print('Pinned verified two-country staging run and artifacts confirmed.')
+          PY
+      - name: Liechtenstein laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: LI-surface-pilot-20261229
+          path: LI-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52868555229
+      - name: Slowenien laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: SI-surface-pilot-20261229
+          path: SI-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52868555229
+      - name: Beide Kartenbestände erneut prüfen
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          echo 'e33f8f3ae4175da8a5dfbacee39fedbdc14cb70c38c5c2c5c898e5b64424be5f  LI-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          echo 'ac430cdae6bd42ba1f9348d1d5e5e7bc8ca43bf73a8f71fce076d66f3a283cbc  SI-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-pilot-v3.py LI-surface-v3
+          python3 -u surface-v1/publish-pilot-v3.py SI-surface-v3
+          python3 - <<'PY'
+          import json
+          for cc,n,b,h,p,c in [
+            ('LI',7,1729935,'cd727110ade608457e098d78084f60fb10c115822fed62f5a55cc9e840359431',44,False),
+            ('SI',73,206921505,'bf02372baad99bc52c017ed633e7d4095a33883e5a7d9e0399caea45a91e2c06',170,True)]:
+              a=json.load(open(cc+'-surface-v3/v3-local-proof.json'))
+              assert a['country']==cc and a['stageVerified'] and not a['public'] and a['edition']=='surface-mp-v1'
+              assert a['assets']==n and a['bytes']==b and a['wouldBeManifestSHA256']==h and a['excludedPartial']==p and a['capital8kmSourceCoverage'] is c and a['gameplayProven'] is False
+          PY
+      - name: Nur getrennte verifizierte Teilabdeckungen veröffentlichen
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python3 -u surface-v1/publish-pilot-v3.py LI-surface-v3 --publish
+          python3 -u surface-v1/publish-pilot-v3.py SI-surface-v3 --publish
