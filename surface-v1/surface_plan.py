@@ -7,7 +7,7 @@ from shapely.geometry import Polygon,MultiPolygon,box,Point
 from shapely.strtree import STRtree
 from shapely import make_valid
 from shapely.ops import unary_union
-from surface_relations import selected,kind,polygons,relation_members,direct_positive_self_reference
+from surface_relations import selected,kind,polygons,relation_members,direct_positive_self_reference,quarantined_surface,QUARANTINED_BG,QUARANTINED_BG_SOURCE
 EDITION='surface-mp-v1'
 def need(ok,msg):
     if not ok:raise ValueError(msg)
@@ -119,16 +119,26 @@ def plan_water(src,tiles,require_at=False):
     wrefs={k:v['nodes'] for k,v in ways.items()};xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
     rectangles=[box(*r['bbox']) for r in tiles];tree=STRtree(rectangles)
     rel_targets=collections.defaultdict(set);way_targets=collections.defaultdict(set);label_targets=collections.defaultdict(set)
-    per_tile=[set() for _ in tiles];repaired=[];identities=[];special={};root_cells=0
+    per_tile=[set() for _ in tiles];repaired=[];identities=[];special={};root_cells=0;unresolved=[];source_sha=digest(src)
     for rid,r in sorted(roots.items()):
-        pp=polygons(r,wrefs,xy,rels,duplicate_proof=prove_duplicate_hole);geom,fixed=area_shape(pp)
-        if direct_positive_self_reference(r):
-            need(not fixed and geom.is_valid and geom.area>0,'Identity reference requires independently valid explicit area')
-            identity=unary_union([geom,geom]);need(identity.equals(geom),'Identity reference changes exact area')
-            identities.append(rid)
-        if fixed:repaired.append(rid)
-        targets={int(i) for i in tree.query(geom,predicate='intersects')}
-        if rid in (65901,32484):special[str(rid)]={'targets':len(targets),'parts':len(pp),'holes':sum(len(p['inner']) for p in pp),'bounds':list(geom.bounds)}
+        pp=polygons(r,wrefs,xy,rels,duplicate_proof=prove_duplicate_hole)
+        if not pp:
+            need(source_sha==QUARANTINED_BG_SOURCE and rid in QUARANTINED_BG,'Unresolved geometry not approved for this source')
+            q=quarantined_surface(r,wrefs,xy,rels,QUARANTINED_BG[rid][1]);need(q is not None,'Unresolved closure changed')
+            # Bbox is only conservative raw-retention coverage, not water.
+            targets={int(i) for i in tree.query(box(*q['bbox']),predicate='intersects')}
+            q['affectedCells']=[list(tiles[i]['bbox']) for i in sorted(targets)]
+            need(bool(targets),'Unresolved source object outside coverage')
+            unresolved.append(q)
+        else:
+            geom,fixed=area_shape(pp)
+            if direct_positive_self_reference(r):
+                need(not fixed and geom.is_valid and geom.area>0,'Identity reference requires independently valid explicit area')
+                identity=unary_union([geom,geom]);need(identity.equals(geom),'Identity reference changes exact area')
+                identities.append(rid)
+            if fixed:repaired.append(rid)
+            targets={int(i) for i in tree.query(geom,predicate='intersects')}
+            if rid in (65901,32484):special[str(rid)]={'targets':len(targets),'parts':len(pp),'holes':sum(len(p['inner']) for p in pp),'bounds':list(geom.bounds)}
         root_cells+=len(targets);closed=closure(r,rels)
         for ref in closed:
             rel_targets[ref].update(targets)
@@ -139,7 +149,10 @@ def plan_water(src,tiles,require_at=False):
     if require_at:
         need(len(roots)==1429 and len(rels)-len(roots)==1 and len(repaired)==13,'AT pinned preflight inventory changed')
         need('65901' in special and '32484' in special and all(v['targets']>0 for v in special.values()),'Known Vienna waterways absent')
-    proof={'edition':EDITION,'waterRelations':len(roots),'nestedRelations':len(rels)-len(roots),'memberWays':len(ways),'memberNodes':len(nodes),'rootCellMemberships':root_cells,'normalizedRelations':repaired,'positiveSelfReferences':identities,'special':special,'sourceSHA256':digest(src)}
+    proof={'edition':EDITION,'waterRelations':len(roots),'nestedRelations':len(rels)-len(roots),'memberWays':len(ways),'memberNodes':len(nodes),'rootCellMemberships':root_cells,'normalizedRelations':repaired,'positiveSelfReferences':identities,'special':special,'sourceSHA256':source_sha}
+    if unresolved:
+        need({q['relation'] for q in unresolved}==set(QUARANTINED_BG),'Approved unresolved source inventory changed')
+        proof.update(geometryComplete=False,unresolvedGeometry=unresolved,unresolvedCoverage='conservative-raw-closure-bbox-not-water',validWaterGeometryRelations=len(roots)-len(unresolved))
     print('WATER PLAN',json.dumps(proof,ensure_ascii=False),'elapsed',round(time.monotonic()-t),flush=True)
     return {'roots':roots,'relations':rels,'ways':ways,'nodes':nodes,'rel_targets':rel_targets,'way_targets':way_targets,'label_targets':label_targets,'per_tile':per_tile,'proof':proof}
 def expected_tile(plan,k):
