@@ -1,0 +1,54 @@
+name: Bulgaria malformed water relation source proof
+on:
+  push:
+    paths:
+      - '.github/workflows/prove-bulgaria-relations.yml'
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --max-time 300 --max-filesize 181317905 https://download.geofabrik.de/europe/bulgaria/bulgaria-261229.osm.pbf -o bulgaria.pbf
+          echo '2dae82b7a282043d40e7c144d9f39f5e343aa3b7231b62d5ceafb74fb6f2c21a  bulgaria.pbf' | sha256sum -c
+          PYTHONPATH=surface-v1 python - <<'PY'
+          from surface_plan import source_inventory,area_shape,prove_duplicate_hole
+          from surface_relations import polygons
+          from pathlib import Path
+          from shapely.geometry import Polygon
+          import json,osmium
+          roots,rels,ways,nodes=source_inventory(Path('bulgaria.pbf'))
+          wrefs={k:v['nodes'] for k,v in ways.items()}
+          xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
+          ids={18142180,19437230,19437231,8473115}
+          for rid in sorted(ids):
+              r=rels[rid]
+              print('ROOT',json.dumps(r))
+              for m in r['members']:
+                  if m['type']=='way':print('WAY',json.dumps({k:v for k,v in ways[m['ref']].items() if k!='nodes'}))
+              try:
+                  parts=polygons(r,wrefs,xy,rels,duplicate_proof=prove_duplicate_hole)
+                  g,fixed=area_shape(parts)
+                  print('VALID_EXPLICIT',rid,g.area,fixed,g.bounds)
+              except ValueError as e:print('INVALID_EXPLICIT',rid,str(e))
+          for r in osmium.FileProcessor('bulgaria.pbf',osmium.osm.RELATION):
+              members=[(m.type,m.ref,m.role) for m in r.members]
+              if any(t=='r' and n in ids for t,n,_ in members):
+                  print('INBOUND',r.id,json.dumps(dict(r.tags)),json.dumps(members))
+          r=rels[18142180]
+          swapped={**r,'members':[{**m,'role':{'inner':'outer','outer':'inner'}[m['role']]} for m in r['members']]}
+          g,fixed=area_shape(polygons(swapped,wrefs,xy,rels))
+          a,b=[Polygon([xy[n] for n in ways[m['ref']]['nodes']]) for m in r['members']]
+          assert a.covers(b) and a.boundary.disjoint(b.boundary) and a.difference(b).equals(g) and not fixed
+          print('SWAPPED_CANDIDATE_GEOMETRY_ONLY',g.area,g.bounds,'raw unchanged',r==rels[18142180])
+          PY
