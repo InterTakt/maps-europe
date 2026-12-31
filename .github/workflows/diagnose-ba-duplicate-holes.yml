@@ -1,0 +1,76 @@
+name: Bosnia exact duplicate-hole geometry proof (read only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/diagnose-ba-duplicate-holes.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: diagnose-ba-duplicate-holes-20261229
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch exact previously verified BA source
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          base=https://download.geofabrik.de/europe/bosnia-herzegovina
+          pbf=bosnia-herzegovina-261229.osm.pbf
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 256 "$base/$pbf.md5" -o source.md5
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 262144 "$base/bosnia-herzegovina.poly" -o source.poly
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 163752659 "$base/$pbf" -o "$pbf"
+          python surface-v1/europe-pin.py BA "$pbf" source.poly source.md5 source-pin.json
+          echo 'd6d109a5e48ccbcdf0f15c09c322aa8d1af4688c4df504236397360f41c33f50  bosnia-herzegovina-261229.osm.pbf' | sha256sum -c -
+      - name: Prove exact duplicate cyclic boundaries without changing source records
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          PYTHONPATH=surface-v1 python -u - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          from surface_plan import source_inventory,canonical
+          from surface_relations import polygons,chains,xy_ring,relation_members
+          from shapely.geometry import Polygon
+          from shapely import make_valid
+          roots,rels,ways,nodes=source_inventory(Path('bosnia-herzegovina-261229.osm.pbf'))
+          wrefs={k:v['nodes'] for k,v in ways.items()}
+          xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
+          r=roots[1269619];source_digest=hashlib.sha256(canonical(r)).hexdigest()
+          parts=polygons(r,wrefs,xy,rels);assert len(parts)==1 and len(parts[0]['inner'])==6
+          p=parts[0];outer=Polygon(p['outer'])
+          assert outer.is_valid
+          def key(ring):
+              pts=tuple(map(tuple,ring[:-1]))
+              if len(set(pts))!=len(pts):return None
+              j=min(range(len(pts)),key=pts.__getitem__)
+              f=pts[j:]+pts[:j];b=(f[0],)+tuple(reversed(f[1:]))
+              return min(f,b)
+          groups={}
+          for i,ring in enumerate(p['inner']):
+              k=key(ring);assert k is not None
+              h=Polygon(ring);assert h.is_valid and outer.covers(h)
+              groups.setdefault(k,[]).append((i,h))
+          assert sorted(len(v) for v in groups.values())==[1,1,2,2]
+          for v in groups.values():
+              assert all(x[1].equals(v[0][1]) for x in v)
+              if len(v)>1:print('EXACT_DUPLICATE_RING',[(i,h.area) for i,h in v],flush=True)
+          distinct=[p['inner'][v[0][0]] for v in groups.values()]
+          hs=[Polygon(q) for q in distinct]
+          assert all(a.intersection(b).area==0 for i,a in enumerate(hs) for b in hs[:i])
+          fixed=Polygon(p['outer'],distinct);original=Polygon(p['outer'],p['inner']);linework=make_valid(original,method='linework')
+          expected=outer.area-sum(h.area for h in hs)
+          assert fixed.is_valid and fixed.equals(linework) and abs(fixed.area-expected)<=max(1e-14,expected*1e-8)
+          assert source_digest==hashlib.sha256(canonical(r)).hexdigest()
+          print('EXACT_POSITIVE_HOLE_PROOF',{'uniqueHoles':len(distinct),'rawHoles':len(p['inner']),'oldArea':original.area,'correctArea':fixed.area,'expectedArea':expected,'lineworkEqual':fixed.equals(linework),'originalRelationSHA256':source_digest,'rawMembers':r['members']},flush=True)
+          PY
