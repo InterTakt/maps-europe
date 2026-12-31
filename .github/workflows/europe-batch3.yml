@@ -1,0 +1,69 @@
+name: Europe batch 3 (verified HR and LT → MT → IS → MD → BG → SK; audit only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/europe-batch3.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: europe-batch3-20261229
+  cancel-in-progress: false
+jobs:
+  verify-lt:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - name: Confirm exact verified Croatia and Lithuania stages
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe';rid=52903139731
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha'].startswith('2057472e') and run['path'].split('@')[0]=='.github/workflows/europe-batch2-sharded-resume.yml'
+          assert run['status']=='completed' and run['conclusion']=='success'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          for jid,name in [(163782501806,'verify-ba'),(163782568329,'hr / stage'),(163790392129,'lt / stage')]:
+              assert any(j['id']==jid and j['name']==name and j['conclusion']=='success' for j in jobs)
+          for cc,aid,n,digest in json.loads('[["HR",18305111946,150629269,"67b017b5bca1b41fb2868ab1d79d54760ab00826526fe7c4e7e43078929a5987"],["LT",18306820930,166226990,"47e37bb5ad78ce909fb3075f947fb7fae4f8c9de5dac8dc59799c67ebcf4593e"]]'):
+              a=api(f'repos/{repo}/actions/artifacts/{aid}')
+              assert not a['expired'] and a['name']==cc+'-surface-europe-20261229' and a['size_in_bytes']==n and a['digest']=='sha256:'+digest and a['workflow_run']['id']==rid
+          print('Prior exact HR and LT stage artifacts retained.')
+          PY
+  mt:
+    needs: verify-lt
+    if: needs.verify-lt.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: MT
+  is:
+    needs: mt
+    if: needs.mt.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: IS
+  md:
+    needs: is
+    if: needs.is.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: MD
+  bg:
+    needs: md
+    if: needs.md.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: BG
+  sk:
+    needs: bg
+    if: needs.bg.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: SK
