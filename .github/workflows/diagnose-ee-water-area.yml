@@ -1,0 +1,82 @@
+name: Estonia exact water area diagnosis (read only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/diagnose-ee-water-area.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: diagnose-ee-water-area-20261229
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch exact previously verified EE source
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          base=https://download.geofabrik.de/europe/estonia
+          pbf=estonia-261229.osm.pbf
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 256 "$base/$pbf.md5" -o source.md5
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 262144 "$base/estonia.poly" -o source.poly
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 125701178 "$base/$pbf" -o "$pbf"
+          python surface-v1/europe-pin.py EE "$pbf" source.poly source.md5 source-pin.json
+          echo '32f8da9fa96cb4289f4da54397d19a3b56381a1767515d7fbd0bd400b3eecb5c  estonia-261229.osm.pbf' | sha256sum -c -
+      - name: Diagnose exact area discrepancy and touching holes
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          PYTHONPATH=surface-v1 python -u - <<'PY'
+          import json
+          from pathlib import Path
+          from surface_plan import source_inventory,area_shape,closure
+          from surface_relations import polygons
+          from shapely.geometry import Polygon,MultiPolygon
+          from shapely.validation import explain_validity
+          from shapely import make_valid
+          from shapely.ops import unary_union
+          roots,rels,ways,nodes=source_inventory(Path('estonia-261229.osm.pbf'))
+          wrefs={k:v['nodes'] for k,v in ways.items()}
+          xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
+          rid=1788121;r=roots[rid];pp=polygons(r,wrefs,xy,rels)
+          print('RELATION',rid,json.dumps(r),flush=True)
+          def measures(g):return {'type':g.geom_type,'area':g.area,'valid':g.is_valid,'reason':explain_validity(g),'bounds':g.bounds}
+          shapes=[Polygon(p['outer'],p['inner']) for p in pp]
+          for i,p in enumerate(shapes):
+              print('PART',i,'holes',len(pp[i]['inner']),measures(p),flush=True)
+              if not p.is_valid:
+                  print('PART_LINEWORK',i,measures(make_valid(p,method='linework')),flush=True)
+          g=shapes[0] if len(shapes)==1 else MultiPolygon(shapes)
+          fixed=make_valid(g,method='linework')
+          def areas(v):
+              if v.geom_type=='Polygon':return [v]
+              if v.geom_type in ('MultiPolygon','GeometryCollection'):return [p for a in v.geoms for p in areas(a)]
+              return []
+          af=unary_union(areas(fixed));union=unary_union([make_valid(p,method='linework') for p in shapes])
+          print('RAW',measures(g),'LINEWORK',measures(af),'PART_UNION',measures(union),'difference',af.area-g.area,'normalizedDelta',abs(af.area-g.area)/max(g.area,1e-30),flush=True)
+          for i,p in enumerate(shapes):
+              for j,q in enumerate(shapes[:i]):
+                  if not p.envelope.intersects(q.envelope):continue
+                  a,b=make_valid(p),make_valid(q);inter=a.intersection(b)
+                  if not inter.is_empty:print('PART_INTERSECTION',i,j,measures(inter),flush=True)
+          for rid in (1197650,1788116):
+              # Exact Shapely containment only against VALID complete source rings, including boundary touch.
+              import surface_relations as sr
+              def covers(point,ring):return Polygon(ring).covers(__import__('shapely').geometry.Point(point))
+              strict=sr.inside;sr.inside=covers
+              try:
+                  parts=sr.polygons(roots[rid],wrefs,xy,rels)
+                  shape,repaired=area_shape(parts)
+                  print('TOUCH_TEST',rid,measures(shape),'repaired',repaired,flush=True)
+              finally:sr.inside=strict
+          PY
