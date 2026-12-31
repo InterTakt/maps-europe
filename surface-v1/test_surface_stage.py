@@ -32,3 +32,25 @@ class SurfaceTests(unittest.TestCase):
     child={**self.child,'members':[{'type':'relation','ref':65901,'role':'outer'}]}
     with self.assertRaises(ValueError):closure(self.parent,{65901:self.parent,21495386:child})
 
+
+ def test_exact_shared_node_touch_and_reject_outside(self):
+    nodes={1:(0,0),2:(4,0),3:(4,4),4:(0,4),5:(0,2),6:(1,1),7:(1,3),8:(-1,2),9:(0,2)}
+    ways={1:[1,2,3,4,5,1],2:[5,6,7,5]}
+    r={'id':1,'members':[{'type':'way','ref':1,'role':'outer'},{'type':'way','ref':2,'role':'inner'}]}
+    parts=polygons(r,ways,nodes);g,fixed=area_shape(parts)
+    self.assertFalse(fixed);self.assertAlmostEqual(g.area,15)
+    for bad in ([5,6,8,5],[9,6,7,9],[5,6,4,5]):
+        with self.assertRaises(ValueError):polygons(r,{1:ways[1],2:bad},nodes)
+ def test_contained_outer_union_keeps_original_records(self):
+    a={'outer':[(0,0),(4,0),(4,4),(0,4),(0,0)],'inner':[]}
+    b={'outer':[(1,1),(2,1),(2,2),(1,2),(1,1)],'inner':[]}
+    source=[a,b];before=repr(source)
+    g,fixed=area_shape(source)
+    self.assertTrue(fixed);self.assertAlmostEqual(g.area,16);self.assertEqual(repr(source),before)
+ def test_partial_overlapping_shells_still_rejected(self):
+    a={'outer':[(0,0),(4,0),(4,4),(0,4),(0,0)],'inner':[]}
+    b={'outer':[(3,1),(5,1),(5,2),(3,2),(3,1)],'inner':[]}
+    with self.assertRaises(ValueError):area_shape([a,b])
+ def test_touch_with_boundary_segment_rejected(self):
+    a={'outer':[(0,0),(4,0),(4,4),(0,4),(0,2),(0,0)],'inner':[[(0,2),(0,1),(1,1),(0,2)]]}
+    with self.assertRaises(ValueError):area_shape([a])
