@@ -49,6 +49,16 @@ def inside(p,ring):
         if abs(cross)<=1e-16 and min(a[0],b[0])<=p[0]<=max(a[0],b[0]) and min(a[1],b[1])<=p[1]<=max(a[1],b[1]):return False
         if (a[1]>p[1])!=(b[1]>p[1]) and p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0]:inside_=not inside_
     return inside_
+def direct_positive_self_reference(relation):
+    """Only one direct positive identity edge on an otherwise explicit water polygon.
+    Geometry reconstruction still validates every boundary; raw records are unchanged.
+    Nested, negative or repeated cycles are not normalized.
+    """
+    refs=[m for m in relation['members'] if m['type']=='relation']
+    return (kind(relation.get('tags',{}))=='wasser' and
+            relation.get('tags',{}).get('type')=='multipolygon' and
+            refs==[{'type':'relation','ref':relation['id'],'role':'outer'}] and
+            any(m['type']=='way' and m['role']=='outer' for m in relation['members']))
 def relation_members(relation,relations=None,invert=False,ancestors=()):
     """Expand true nested multipolygon members; alternate inner/outer parity.
     The original raw relations and member roles are never mutated.
@@ -63,6 +73,8 @@ def relation_members(relation,relations=None,invert=False,ancestors=()):
         need(role in ('outer','inner',''),'Unsupported multipolygon member role')
         reversed_role=invert ^ (role=='inner')
         if typ=='relation':
+            if not ancestors and not invert and ref==rid and role=='outer' and direct_positive_self_reference(relation):
+                continue
             child=relations.get(ref)
             need(child is not None and child.get('tags',{}).get('type')=='multipolygon','Missing or non-multipolygon nested relation '+str(ref))
             yield from relation_members(child,relations,reversed_role,ancestors+(rid,))
