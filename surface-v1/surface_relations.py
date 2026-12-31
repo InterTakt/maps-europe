@@ -70,7 +70,16 @@ def relation_members(relation,relations=None,invert=False,ancestors=()):
             need(typ=='way','Unsupported multipolygon member type')
             yield {'type':'way','ref':ref,'role':'inner' if reversed_role else 'outer'}
 
-def polygons(relation,ways,nodes,relations=None):
+def exact_ring_key(ring):
+    """Exact coordinate cycle identity only; no tolerance or simplified geometry."""
+    pts=tuple(map(tuple,ring[:-1]))
+    # Self-touching / repeated coordinates need separate topology proof.
+    if len(set(pts))!=len(pts):return None
+    j=min(range(len(pts)),key=pts.__getitem__)
+    forward=pts[j:]+pts[:j];backward=(forward[0],)+tuple(reversed(forward[1:]))
+    return min(forward,backward)
+
+def polygons(relation,ways,nodes,relations=None,duplicate_proof=None):
     outer=[];inner=[];seen=set()
     for m in relation_members(relation,relations):
         role=m['role']
@@ -83,6 +92,7 @@ def polygons(relation,ways,nodes,relations=None):
     outer_ids=[set(r[:-1]) for r in outer_refs]
     rings=[xy_ring(r,nodes) for r in outer_refs]
     parts=[{'outer':pts,'inner':[]} for pts,_area in rings];areas=[area for _pts,area in rings]
+    hole_keys=[{} for _ in parts]
     for h in chains(inner):
         pts,_=xy_ring(h,nodes)
         # Candidate outer must contain all vertices; smallest containing outer
@@ -95,7 +105,15 @@ def polygons(relation,ways,nodes,relations=None):
             if len(shared)<=1 and all(inside(p,x['outer']) or nid in shared for nid,p in zip(h[:-1],pts[:-1])):
                 possible.append(i)
         need(bool(possible),'Hole outside all outer rings')
-        parts[min(possible,key=lambda i:areas[i])]['inner'].append(pts)
+        owner=min(possible,key=lambda i:areas[i]);key=exact_ring_key(pts)
+        # Distinct source members may encode the identical negative area twice.
+        # Retain ALL raw records; only avoid painting/subtracting the same exact
+        # geometric hole twice within the SAME positive outer part.
+        if key is not None and key in hole_keys[owner]:
+            if duplicate_proof is not None:duplicate_proof(parts[owner]['outer'],hole_keys[owner][key],pts)
+            continue
+        if key is not None:hole_keys[owner][key]=pts
+        parts[owner]['inner'].append(pts)
     return parts
 def delta_ring(pts,origin,scale=1000000):
     ints=[]
