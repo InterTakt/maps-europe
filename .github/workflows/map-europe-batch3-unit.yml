@@ -1,0 +1,70 @@
+name: InterTakt Europe batch3 verified unit
+on:
+  workflow_call:
+    inputs:
+      country:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  stage:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Setup verified dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+      - name: Pinned country verification and preparation
+        env:
+          COUNTRY: ${{ inputs.country }}
+          OPENBLAS_NUM_THREADS: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$COUNTRY" in MT|IS|MD|BG|SK) ;; *) exit 2 ;; esac
+          read -r slug cap dx dy < <(python3 surface-v1/europe_plan.py "$COUNTRY")
+          test "$(df --output=avail -B1 . | tail -1)" -ge 10737418240
+          . .venv/bin/activate
+          python -m compileall -q surface-v1
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_surface_stage.py
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_europe_plan.py
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_release_shards.py
+          base="https://download.geofabrik.de/europe/$slug"
+          pbf="$slug-261229.osm.pbf"
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 256 "$base/$pbf.md5" -o source.md5.pilot
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 262144 "$base/$slug.poly" -o source.poly
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 1200 --max-filesize "$cap" "$base/$pbf" -o "$pbf"
+          python surface-v1/europe-pin.py "$COUNTRY" "$pbf" source.poly source.md5.pilot source-pin.json
+          # Refuse a moving checksum or boundary during the source fetch.
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 256 "$base/$pbf.md5" -o source.md5.after
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 262144 "$base/$slug.poly" -o source.poly.after
+          cmp source.md5.pilot source.md5.after
+          cmp source.poly source.poly.after
+          python surface-v1/europe-coverage.py "$COUNTRY" source.poly coverage-preflight.json
+          ulimit -n 16384
+          python -u surface-v1/prepare-water.py "$pbf" --poly source.poly --out raw --country "$COUNTRY" --continent Europa --source-url "$base/$pbf" --width "$dx" --height "$dy" --release-tag "karten-2026-12-29-${COUNTRY,,}-surface-mp-v1"
+          python -u surface-v1/audit-water.py raw --pbf "$pbf"
+          python -u surface-v1/merge-water.py raw grouped
+          python -u surface-v1/compact-water.py grouped candidate
+          python -u surface-v1/verify-europe.py candidate --pin source-pin.json
+          cp source-pin.json source.md5.pilot source.poly coverage-preflight.json candidate/
+          cat candidate/v3-local-proof.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain verified candidate only (1 day)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ inputs.country }}-surface-europe-20261229
+          path: candidate/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+
