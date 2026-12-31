@@ -1,0 +1,117 @@
+name: Bosnia exact duplicate-hole proof then resume BA → HR → LT (audit only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-ba-water-fix.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-ba-water-fix-20261229
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch exact previously verified BA source
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          base=https://download.geofabrik.de/europe/bosnia-herzegovina
+          pbf=bosnia-herzegovina-261229.osm.pbf
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 256 "$base/$pbf.md5" -o source.md5
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 262144 "$base/bosnia-herzegovina.poly" -o source.poly
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 163752659 "$base/$pbf" -o "$pbf"
+          python surface-v1/europe-pin.py BA "$pbf" source.poly source.md5 source-pin.json
+          echo 'd6d109a5e48ccbcdf0f15c09c322aa8d1af4688c4df504236397360f41c33f50  bosnia-herzegovina-261229.osm.pbf' | sha256sum -c -
+      - name: Verify all original Bosnia geometries and corrected duplicate-hole invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_surface_stage.py
+          PYTHONPATH=surface-v1 python -u - <<'PY'
+          import json,hashlib,gzip,subprocess
+          from pathlib import Path
+          from surface_plan import source_inventory,area_shape,canonical,prove_duplicate_hole
+          from surface_relations import polygons
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe'
+          for aid,rid,cc,n,digest in [(18299144420,52890074082,'EE',122084688,'3a8e256d34cca86042215085053975a68d4f9fa93677eb5e1c1d8943e109adf1'),(18301415494,52892982613,'LV',112930394,'d1a0bf6f07ef79efdf6756bfceba8307bd54b4f79bcc636fcf4d0a4febabdba2')]:
+              a=api(f'repos/{repo}/actions/artifacts/{aid}')
+              assert not a['expired'] and a['name']==cc+'-surface-europe-20261229' and a['size_in_bytes']==n and a['digest']=='sha256:'+digest and a['workflow_run']['id']==rid
+          roots,rels,ways,nodes=source_inventory(Path('bosnia-herzegovina-261229.osm.pbf'))
+          wrefs={k:v['nodes'] for k,v in ways.items()}
+          xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
+          assert len(roots)==280
+          seen=[]
+          fixed_ids=[]
+          duplicate_counts={}
+          for rid,r in sorted(roots.items()):
+              before=hashlib.sha256(canonical(r)).hexdigest();count=[]
+              def proof(outer,first,duplicate):
+                  prove_duplicate_hole(outer,first,duplicate);count.append(1)
+              parts=polygons(r,wrefs,xy,rels,duplicate_proof=proof)
+              g,fixed=area_shape(parts)
+              assert g.is_valid and not g.is_empty
+              assert before==hashlib.sha256(canonical(r)).hexdigest()
+              if fixed:fixed_ids.append(rid)
+              if count:duplicate_counts[rid]=len(count)
+              if rid==1269619:
+                  assert before=='373e7af75b521c52376d2bbe65cbfc6b5bc2c8f816f90d911d5efc53b7cbd9e2'
+                  assert len(r['members'])==7 and len(parts)==1 and len(parts[0]['inner'])==4 and len(count)==2
+                  assert not fixed and abs(g.area-1.2485948974996415e-05)<=1e-14
+                  seen.append(rid)
+                  print('EXACT CASE',rid,g.geom_type,g.area,'raw 6 holes, 4 distinct, all raw members retained',flush=True)
+          assert seen==[1269619]
+          print('VERIFIED',len(roots),'water relations; all valid, raw source unchanged; normalized',fixed_ids,'exact duplicate negative rings',duplicate_counts,flush=True)
+          # Retain only the tiny exact PUBLIC OSM closure for private client regression.
+          r=roots[1269619];records={('relation',r['id']):r}
+          for m in r['members']:
+              assert m['type']=='way'
+              w=ways[m['ref']];records[('way',w['id'])]=w
+              for n in w['nodes']:records[('node',n)]=nodes[n]
+          result={'source':'© OpenStreetMap-Mitwirkende, https://www.openstreetmap.org/copyright','license':'ODbL-1.0, https://opendatacommons.org/licenses/odbl/1-0/','sourceURL':'https://download.geofabrik.de/europe/bosnia-herzegovina/bosnia-herzegovina-261229.osm.pbf','sourceSHA256':'d6d109a5e48ccbcdf0f15c09c322aa8d1af4688c4df504236397360f41c33f50','root':1269619,'records':[records[k] for k in sorted(records)]}
+          raw=(json.dumps(result,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode()
+          packed=gzip.compress(raw,compresslevel=5,mtime=0);assert len(packed)<=1024*1024
+          out=Path('fixture');out.mkdir();(out/'ba-exact-duplicate-hole-closure.json.gz').write_bytes(packed)
+          proof={'records':len(records),'rawBytes':len(raw),'rawSHA256':hashlib.sha256(raw).hexdigest(),'bytes':len(packed),'sha256':hashlib.sha256(packed).hexdigest(),'source':result['source'],'license':result['license'],'sourceURL':result['sourceURL']}
+          (out/'proof.json').write_text(json.dumps(proof,ensure_ascii=False,indent=2)+'\n')
+          print('FIXTURE PROOF',json.dumps(proof,ensure_ascii=False),flush=True)
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: BA-exact-public-OSM-duplicate-hole-closure
+          path: fixture/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  ba:
+    needs: verify
+    if: needs.verify.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: BA
+  hr:
+    needs: ba
+    if: needs.ba.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: HR
+  lt:
+    needs: hr
+    if: needs.hr.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: LT
