@@ -57,4 +57,20 @@ jobs:
           print('EXACT_DIRECT_SELF_REFERENCE',json.dumps({'id':r['id'],'ways':len(direct['members']),'outerRings':len(parts),'holes':sum(len(p['inner']) for p in parts),'area':geom.area,'bounds':geom.bounds,'valid':geom.is_valid,'fixed':fixed,'rawRetained':len(r['members'])}))
           assert len(rels)==len(roots)
           assert not any(m['type']=='relation' and m['ref']==r['id'] for rid,rr in rels.items() if rid!=r['id'] for m in rr['members'])
+          rs=[r]
+          ws=[ways[m['ref']] for m in direct['members']]
+          ns=[nodes[n] for n in sorted({i for w in ws for i in w['nodes']})]
+          from surface_plan import canonical
+          from itosm_codec import encode,decode
+          bounds=list(geom.bounds)
+          data={'bounds':bounds,'quelle':{'art':'pbf-ausschnitt','lizenz':'ODbL 1.0','attribution':'© OpenStreetMap-Mitwirkende; Geofabrik-Extrakt','parent_sha256':'f8e8e9759a5a84a378be733ebcf085a6fb0b73ebfa5819efdcbb708d07c9ab40','zeitstand':'2026-12-29T21:22:51Z','edition':'surface-mp-v1'},'elements':ns+ws+rs}
+          assert decode(encode(data))==data
+          Path('IS-original-relation-19928590.json').write_bytes(canonical(data))
+          print('FIXTURE_BYTES',len(canonical(data)))
           PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: IS-original-relation-19928590
+          path: IS-original-relation-19928590.json
+          retention-days: 1
+          if-no-files-found: error
