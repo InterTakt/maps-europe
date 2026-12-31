@@ -41,4 +41,20 @@ jobs:
               try:area_shape(polygons(r,wrefs,xy,rels,duplicate_proof=prove_duplicate_hole))
               except ValueError as e: print('INVALID_ROOT',rid,repr(e),json.dumps(r))
           print('INVENTORY',len(roots),len(rels),len(ways),len(nodes))
+          r=roots[19928590]
+          from shapely.geometry import Polygon,MultiPolygon
+          from surface_relations import chains
+          assert [m for m in r['members'] if m['type']=='relation']==[{'type':'relation','ref':r['id'],'role':'outer'}]
+          direct={**r,'members':[m for m in r['members'] if m['type']!='relation']}
+          parts=polygons(direct,wrefs,xy,rels,duplicate_proof=prove_duplicate_hole)
+          geom,fixed=area_shape(parts)
+          assert not fixed and geom.is_valid and geom.area>0
+          direct_shapes=[Polygon(p['outer'],p['inner']) for p in parts]
+          native=direct_shapes[0] if len(direct_shapes)==1 else MultiPolygon(direct_shapes)
+          assert native.is_valid and geom.equals(native)
+          from shapely.ops import unary_union
+          assert unary_union([geom,geom]).equals(geom)
+          print('EXACT_DIRECT_SELF_REFERENCE',json.dumps({'id':r['id'],'ways':len(direct['members']),'outerRings':len(parts),'holes':sum(len(p['inner']) for p in parts),'area':geom.area,'bounds':geom.bounds,'valid':geom.is_valid,'fixed':fixed,'rawRetained':len(r['members'])}))
+          assert len(rels)==len(roots)
+          assert not any(m['type']=='relation' and m['ref']==r['id'] for rid,rr in rels.items() if rid!=r['id'] for m in rr['members'])
           PY
