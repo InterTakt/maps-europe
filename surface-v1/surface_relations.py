@@ -91,7 +91,7 @@ def exact_ring_key(ring):
     forward=pts[j:]+pts[:j];backward=(forward[0],)+tuple(reversed(forward[1:]))
     return min(forward,backward)
 
-def polygons(relation,ways,nodes,relations=None,duplicate_proof=None):
+def _polygons(relation,ways,nodes,relations=None,duplicate_proof=None):
     outer=[];inner=[];seen=set()
     for m in relation_members(relation,relations):
         role=m['role']
@@ -127,6 +127,49 @@ def polygons(relation,ways,nodes,relations=None,duplicate_proof=None):
         if key is not None:hole_keys[owner][key]=pts
         parts[owner]['inner'].append(pts)
     return parts
+
+# Approved, exact pinned Bulgarian invalid source records. These remain raw
+# OSM objects, not reconstructed water area. Any changed closure fails closed.
+QUARANTINED_BG_SOURCE='2dae82b7a282043d40e7c144d9f39f5e343aa3b7231b62d5ceafb74fb6f2c21a'
+QUARANTINED_BG={
+    18142180:('2281109ae30f916aa39c5b6ff8750bcfa6cce0a4d21f8053884f061a29c91dda','Hole outside all outer rings'),
+    19437230:('2a2844602f40ea9684b9c031ab81d0b0881fa6b7fcb810a893acf63265588378','Multipolygon has no outer ring'),
+    19437231:('5d0eab0d415824b3ce9d96a5ea156670b5df27a9e2290d2eb5cc743fe70730a0','Multipolygon has no outer ring'),
+}
+def quarantined_surface(relation,ways,nodes,relations=None,error=None):
+    """Match the entire relation/member geometry closure, not just an ID."""
+    import hashlib,json
+    rid=relation['id']
+    expected=QUARANTINED_BG.get(rid)
+    if expected is None or error!=expected[1]:return None
+    relations=relations or {}
+    rs={};ws=set();ns=set()
+    def visit(r,anc=()):
+        i=r['id'];need(i not in anc and len(anc)<12,'Invalid quarantined closure')
+        if i in rs:return
+        rs[i]=r
+        for m in r['members']:
+            if m['type']=='relation':visit(relations[m['ref']],anc+(i,))
+            elif m['type']=='way':ws.add(m['ref'])
+            elif m['type']=='node':ns.add(m['ref'])
+            else:raise ValueError('Invalid quarantined member')
+    visit(relation)
+    for w in ws:ns.update(ways[w])
+    geom={'relations':[rs[r] for r in sorted(rs)],'ways':[[w,list(ways[w])] for w in sorted(ws)],'nodes':[[n,[float(v) for v in nodes[n]]] for n in sorted(ns)]}
+    payload=json.dumps(geom,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    if hashlib.sha256(payload).hexdigest()!=expected[0]:return None
+    coords=[p for _,p in geom['nodes']]
+    return {'relation':rid,'reason':expected[1],'closureFingerprint':expected[0],'sourceSHA256':QUARANTINED_BG_SOURCE,
+            'bbox':[min(p[0] for p in coords),min(p[1] for p in coords),max(p[0] for p in coords),max(p[1] for p in coords)],
+            'geometryStatus':'unresolved-not-rendered','rawRecordsRetained':True}
+def polygons(relation,ways,nodes,relations=None,duplicate_proof=None):
+    try:return _polygons(relation,ways,nodes,relations,duplicate_proof)
+    except ValueError as exc:
+        # A known malformed exact closure is not drawable. The caller retains
+        # and reports the raw source separately. Every other error is unchanged.
+        if quarantined_surface(relation,ways,nodes,relations,str(exc)) is not None:return []
+        raise
+
 def delta_ring(pts,origin,scale=1000000):
     ints=[]
     for x,y in pts[:-1]:
