@@ -1,0 +1,24 @@
+name: InterTakt LI → SI (read-only map pilot)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pilot-li-si.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pilot-li-si-20261229
+  cancel-in-progress: false
+jobs:
+  liechtenstein:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/map-pilot-unit.yml
+    with:
+      country: LI
+  slowenien:
+    needs: liechtenstein
+    if: needs.liechtenstein.result == 'success'
+    uses: ./.github/workflows/map-pilot-unit.yml
+    with:
+      country: SI
+
