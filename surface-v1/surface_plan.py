@@ -3,7 +3,7 @@
 import hashlib,json,collections,time
 from pathlib import Path
 import osmium
-from shapely.geometry import Polygon,MultiPolygon,box
+from shapely.geometry import Polygon,MultiPolygon,box,Point
 from shapely.strtree import STRtree
 from shapely import make_valid
 from shapely.ops import unary_union
@@ -25,6 +25,17 @@ def closure(r,rel,ancestors=()):
             result.update(closure(rel[m['ref']],rel,ancestors+(rid,)))
     return result
 def area_shape(parts):
+    # The dependency-free helper accepts exactly one shared OSM vertex;
+    # prove actual whole-hole containment (not merely the point list).
+    for p in parts:
+        outer_vertices=set(map(tuple,p['outer'][:-1]))
+        for ring in p['inner']:
+            shared=outer_vertices & set(map(tuple,ring[:-1]))
+            if not shared:continue
+            shell=Polygon(p['outer']);hole=Polygon(ring)
+            need(len(shared)==1 and shell.is_valid and hole.is_valid and shell.covers(hole) and hole.difference(shell).is_empty,'Invalid touching water hole')
+            boundary=hole.boundary.intersection(shell.boundary)
+            need(boundary.geom_type=='Point' and boundary.equals(Point(next(iter(shared)))),'Water hole boundary is not exactly one shared point')
     shapes=[Polygon(p['outer'],p['inner']) for p in parts];g=shapes[0] if len(shapes)==1 else MultiPolygon(shapes)
     need(not g.is_empty,'Empty water source geometry')
     repaired=False
@@ -39,7 +50,25 @@ def area_shape(parts):
         need(not shape.is_empty and shape.is_valid and shape.geom_type in ('Polygon','MultiPolygon'),'Invalid normalized water geometry')
         # Actual AT preflight validated same area for 13 self-touch lines.
         # On future datasets do not quietly change area: investigate failures.
-        need(abs(shape.area-g.area)<=max(1e-14,g.area*1e-8),'Water normalization changes area')
+        if abs(shape.area-g.area)>max(1e-14,g.area*1e-8):
+            # GEOS linework uses alternating parity, incorrect for a redundant
+            # positive outer shell wholly inside already-water area. Handle only
+            # exactly proved contained valid components, never partial overlap.
+            need(all(p.is_valid and not p.is_empty and p.area>0 for p in shapes),'Water normalization changes area')
+            contained=set();tree=STRtree(shapes)
+            for i,p in enumerate(shapes):
+                for j0 in tree.query(p):
+                    j=int(j0)
+                    if j>=i:continue
+                    q=shapes[j]
+                    if p.intersection(q).area==0:continue
+                    if q.covers(p):contained.add(i)
+                    elif p.covers(q):contained.add(j)
+                    else:raise ValueError('Water normalization changes area: partial overlapping shells')
+            need(bool(contained),'Water normalization changes area')
+            shape=unary_union(shapes)
+            expected=sum(p.area for i,p in enumerate(shapes) if i not in contained)
+            need(not shape.is_empty and shape.is_valid and shape.geom_type in ('Polygon','MultiPolygon') and abs(shape.area-expected)<=max(1e-14,expected*1e-8) and all(shape.covers(p) for p in shapes),'Contained water union failed proof')
         g=shape;repaired=True
     return g,repaired
 def source_inventory(src):
