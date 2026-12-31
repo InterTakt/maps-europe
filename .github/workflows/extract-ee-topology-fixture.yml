@@ -1,0 +1,89 @@
+name: Estonia exact public OSM topology fixture (read only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/extract-ee-topology-fixture.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ee-topology-fixture-20261229
+  cancel-in-progress: false
+jobs:
+  extract:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify completed exact Estonia staging artifact
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          a=json.loads(subprocess.check_output(['gh','api','repos/InterTakt/maps-europe/actions/artifacts/18299144420']))
+          assert not a['expired'] and a['name']=='EE-surface-europe-20261229' and a['size_in_bytes']==122084688 and a['digest']=='sha256:3a8e256d34cca86042215085053975a68d4f9fa93677eb5e1c1d8943e109adf1' and a['workflow_run']['id']==52890074082
+          PY
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: EE-surface-europe-20261229
+          path: candidate
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52890074082
+      - name: Preserve only exact three public OSM relation closures, no application code
+        run: |
+          set -euo pipefail
+          PYTHONPATH=surface-v1 python3 -u - <<'PY'
+          import gzip,hashlib,json
+          from pathlib import Path
+          from itosm_codec import read_map
+          root=Path('candidate')
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          raw=(root/'manifest-v3-staging.json').read_bytes()
+          assert sha(raw)=='6df6ff3ade915fdb14bda4e35167a5898d476793bce0bad1281978ae9d96b604'
+          m=json.loads(raw);wanted={1197650:(24.9462931,59.35129),1788116:(24.9462931,59.35129),1788121:(25.7832364,57.8983978)}
+          selected={}
+          for e in m['pakete']:
+              west,south,east,north=e['bbox']
+              if not any(west<=p[0]<=east and south<=p[1]<=north for p in wanted.values()):continue
+              assert e['coverage']=='full' and e['snapshot']['parent_sha256']=='32f8da9fa96cb4289f4da54397d19a3b56381a1767515d7fbd0bd400b3eecb5c'
+              p=root/'assets'/e['file'];assert p.stat().st_size==e['bytes'] and sha(p.read_bytes())==e['sha256']
+              d=read_map(p);items={(x['type'],x['id']):x for x in d['elements']}
+              for rid in wanted:
+                  if ('relation',rid) not in items:continue
+                  closure={}
+                  def add(k):
+                      if k in closure:return
+                      x=items[k];closure[k]=x
+                      if x['type']=='relation':
+                          for n in x['members']:add((n['type'],n['ref']))
+                      elif x['type']=='way':
+                          for n in x['nodes']:add(('node',n))
+                  add(('relation',rid))
+                  if rid in selected:assert selected[rid]['records']==[closure[k] for k in sorted(closure)]
+                  else:selected[rid]={'asset':e['file'],'assetSHA256':e['sha256'],'records':[closure[k] for k in sorted(closure)]}
+          assert set(selected)==set(wanted),sorted(selected)
+          out=Path('fixture');out.mkdir()
+          fixture={'source':'© OpenStreetMap-Mitwirkende, https://www.openstreetmap.org/copyright','license':'ODbL-1.0, https://opendatacommons.org/licenses/odbl/1-0/','sourceURL':'https://download.geofabrik.de/europe/estonia/estonia-261229.osm.pbf','sourceSHA256':'32f8da9fa96cb4289f4da54397d19a3b56381a1767515d7fbd0bd400b3eecb5c','stagingManifestSHA256':sha(raw),'roots':selected}
+          data=(json.dumps(fixture,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode()
+          assert len(data)<=128*1024*1024
+          packed=gzip.compress(data,compresslevel=5,mtime=0);assert len(packed)<=16*1024*1024
+          (out/'ee-three-relation-closure.json.gz').write_bytes(packed)
+          proof={'rawBytes':len(data),'rawSHA256':sha(data),'bytes':len(packed),'sha256':sha(packed),'roots':{str(k):{'asset':v['asset'],'assetSHA256':v['assetSHA256'],'records':len(v['records'])} for k,v in selected.items()},'source':fixture['source'],'license':fixture['license'],'sourceURL':fixture['sourceURL']}
+          (out/'proof.json').write_text(json.dumps(proof,indent=2,ensure_ascii=False)+'\n')
+          print('FIXTURE PROOF',json.dumps(proof,ensure_ascii=False),flush=True)
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: EE-three-exact-public-OSM-closures
+          path: fixture/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
