@@ -1,0 +1,72 @@
+name: InterTakt LI/SI Quellenhinweis richtigstellen (keine Kartendateien ändern)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/correct-li-si-attribution.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: correct-li-si-attribution
+  cancel-in-progress: false
+jobs:
+  correct:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - name: Exakte Quellenangabe korrigieren und unveränderte Assets prüfen
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64,json,re,subprocess
+          repo='InterTakt/maps-europe'
+          old='https://download.geofabrik.de/europe/austria-261229.osm.pbf'
+          pins=[('LI','liechtenstein',504749936,7),('SI','slovenia',504751001,73)]
+          expected_old='© OpenStreetMap-Mitwirkende, https://www.openstreetmap.org/copyright\nODbL 1.0: https://opendatacommons.org/licenses/odbl/1-0/\nQuelle '+old+'\nNur als vollständige Rechtecke belegte Quellenzellen angeboten; Grenzabdeckung noch nicht vollständig.\n'
+          def api(path,body=None,paginate=False):
+              cmd=['gh','api',path]
+              if body is not None: cmd+=['--method','PATCH','--input','-']
+              if paginate: cmd+=['--paginate','--slurp']
+              p=subprocess.run(cmd,input=json.dumps(body) if body is not None else None,text=True,capture_output=True,check=True)
+              return json.loads(p.stdout)
+          def assets(rid):
+              pages=api(f'repos/{repo}/releases/{rid}/assets?per_page=100',paginate=True)
+              a=[x for page in pages for x in page]
+              assert len({x['name'] for x in a})==len(a)
+              assert all(x['state']=='uploaded' and re.fullmatch(r'sha256:[a-f0-9]{64}',x.get('digest') or '') for x in a)
+              return {x['name']:(x['id'],x['size'],x['digest']) for x in a}
+          checks=[]
+          for cc,slug,rid,n in pins:
+              tag=f'karten-2026-12-29-{cc.lower()}-surface-mp-v1-merged-compact-01'
+              url=f'https://download.geofabrik.de/europe/{slug}/{slug}-261229.osm.pbf'
+              endpoint=f'repos/{repo}/releases/{rid}'
+              r=api(endpoint)
+              assert r['id']==rid and r['tag_name']==tag and not r['draft'] and r['name']=='InterTakt Karten '+tag
+              m=api(f'repos/{repo}/contents/laender/{cc}/manifest-v3.json?ref=main')
+              doc=json.loads(base64.b64decode(m['content']))
+              assert doc['land']==cc and doc['edition']=='surface-mp-v1' and doc['veroeffentlicht'] is True
+              assert len(doc['pakete'])==n
+              before=assets(rid)
+              assert len(before)==n+1
+              assert before['QUELLEN-ODbL.txt'][1:]==(438,'sha256:c14ad06fc968d14d9c738cccaca5174bf3345eee64124e3b154bfb63d26e5ea8')
+              for e in doc['pakete']:
+                  assert e['land']==cc and e['releaseTag']==tag and e['lizenz']=='ODbL-1.0' and e['quelle']=='© OpenStreetMap-Mitwirkende; Geofabrik-Extrakt '+url
+                  assert before[e['file']][1:]==(e['bytes'],'sha256:'+e['sha256'])
+              corrected=expected_old.replace(old,url)+'\n**Quellenkorrektur:** In der unverändert aufbewahrten ursprünglichen Datei QUELLEN-ODbL.txt stand irrtümlich die Extrakt-URL von Österreich. Richtig ist die oben genannte Geofabrik-Quelle; die Länderpakete und ihr Manifest wurden aus dieser Quelle erstellt. Die ODbL-1.0-Lizenz, Quellenattribution und sämtliche Asset-Dateien bleiben unverändert.\n'
+              assert r['body'] in (expected_old,corrected),'Unerwarteter Release-Text; keine Überschreibung'
+              checks.append((cc,endpoint,r,before,corrected))
+          # Preflight for both countries before changing either release description.
+          for cc,endpoint,r,before,corrected in checks:
+              if r['body']!=corrected:
+                  assert api(endpoint)['body']==r['body'],'Release-Text zwischenzeitlich geändert'
+                  api(endpoint,{'body':corrected})
+              actual=api(endpoint)
+              assert actual['body']==corrected and actual['name']==r['name'] and actual['tag_name']==r['tag_name'] and not actual['draft']
+              assert assets(r['id'])==before,'Asset-Inventar geändert'
+              print(cc,'source note corrected; all',len(before),'asset IDs, sizes and digests unchanged')
+          PY
