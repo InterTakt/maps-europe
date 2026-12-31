@@ -1,0 +1,36 @@
+name: InterTakt Europe batch 1 (LU → ME → MK → AL)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/europe-batch1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: europe-batch1-20261229
+  cancel-in-progress: false
+jobs:
+  lu:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: LU
+  me:
+    needs: lu
+    if: needs.lu.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: ME
+  mk:
+    needs: me
+    if: needs.me.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: MK
+  al:
+    needs: mk
+    if: needs.mk.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: AL
+
