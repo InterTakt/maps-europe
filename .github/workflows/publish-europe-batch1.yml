@@ -1,0 +1,108 @@
+name: InterTakt Europa Etappe 1 – geprüfte Karteneditionen veröffentlichen
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-europe-batch1.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-europe-batch1-20261229
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+      PUBLISH_REQUESTED: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Exakten erfolgreichen Länder-Staginglauf verifizieren
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe';rid=52876845385
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['id']==rid and run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']=='88725fbfd001d3d057e7cf309680f414dc5116c6'
+          assert run['status']=='completed' and run['conclusion']=='success' and run['path'].split('@')[0]=='.github/workflows/europe-batch1.yml'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          rows=json.loads('''[{"job":163695647827,"cc":"LU","asset":{"id":18293301903,"name":"LU-surface-europe-20261229","bytes":26202798,"digest":"sha256:9df79ad5b9cd28be6ac51b628073327cb3e90a8ae77d46f6acfc8f99e7deed5a"},"n":15,"bytes":26119440,"sha":"a6889bbc31af5eed7ca7413bacd8b9f1344ac06079220de019622d278e60f03b","stageSha":"fba1af44803222ae10ad13da572c6f1dbb6d8db09346d3917cbfdcdf4eedd6dc","partial":74},{"job":163697395404,"cc":"ME","asset":{"id":18294375854,"name":"ME-surface-europe-20261229","bytes":28238943,"digest":"sha256:d5130941e3c4945d1ed9057f0f7755b09e66560a3da9812a730950ba04245799"},"n":51,"bytes":28009267,"sha":"e220b928289fb583cd09badad2623ff8f6817e731b07d7c541ed883617023021","stageSha":"37f210fd081f87c7f349025cfaa954505a68f0a7318464d667b3940adaac64c8","partial":130},{"job":163699816458,"cc":"MK","asset":{"id":18294360840,"name":"MK-surface-europe-20261229","bytes":26373054,"digest":"sha256:5b3ce64b6041f7bce07e7578d21be5b93b34f6aacb675250075e16e9c67a2491"},"n":73,"bytes":26042979,"sha":"fca8eca7bb66283d5c3758308352d3d39d2a9667f3cc92a88e00cfef24b96e6c","stageSha":"7ac5d0ddb763631c1adf7676edb32eba4fd9880298d8cee96abab44dbcf73645","partial":118},{"job":163701421779,"cc":"AL","asset":{"id":18294508102,"name":"AL-surface-europe-20261229","bytes":50977524,"digest":"sha256:78ac50adcd70fc6bc6a6f0a513d05e2472613bce863f7cbc5004f14d16eb2ce0"},"n":102,"bytes":50513945,"sha":"5131410dbbd8f695cbe86c7403c3272f12a3e90322f152f23823f20512caa3f7","stageSha":"b4a38aec2ba47ca098cf25a56fd32f2753bc7d548feb272bd580f4e3095aceb9","partial":165}]''')
+          for row in rows:
+              assert any(j['id']==row['job'] and j['name']==row['cc'].lower()+' / stage' and j['conclusion']=='success' for j in jobs)
+              x=row['asset'];a=api(f'repos/{repo}/actions/artifacts/{x["id"]}')
+              assert not a['expired'] and a['name']==x['name'] and a['size_in_bytes']==x['bytes'] and a['digest']==x['digest'] and a['workflow_run']['id']==rid
+          print('Pinned verified four-country staging run and artifacts confirmed.')
+          PY
+      - name: LU laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: LU-surface-europe-20261229
+          path: LU-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52876845385
+      - name: ME laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ME-surface-europe-20261229
+          path: ME-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52876845385
+      - name: MK laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: MK-surface-europe-20261229
+          path: MK-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52876845385
+      - name: AL laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: AL-surface-europe-20261229
+          path: AL-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52876845385
+      - name: Alle Kartenbestände erneut prüfen
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          echo 'fba1af44803222ae10ad13da572c6f1dbb6d8db09346d3917cbfdcdf4eedd6dc  LU-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py LU-surface-v3
+          echo '37f210fd081f87c7f349025cfaa954505a68f0a7318464d667b3940adaac64c8  ME-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py ME-surface-v3
+          echo '7ac5d0ddb763631c1adf7676edb32eba4fd9880298d8cee96abab44dbcf73645  MK-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py MK-surface-v3
+          echo 'b4a38aec2ba47ca098cf25a56fd32f2753bc7d548feb272bd580f4e3095aceb9  AL-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py AL-surface-v3
+          python3 - <<'PY'
+          import json
+          rows=json.loads('''[{"job":163695647827,"cc":"LU","asset":{"id":18293301903,"name":"LU-surface-europe-20261229","bytes":26202798,"digest":"sha256:9df79ad5b9cd28be6ac51b628073327cb3e90a8ae77d46f6acfc8f99e7deed5a"},"n":15,"bytes":26119440,"sha":"a6889bbc31af5eed7ca7413bacd8b9f1344ac06079220de019622d278e60f03b","stageSha":"fba1af44803222ae10ad13da572c6f1dbb6d8db09346d3917cbfdcdf4eedd6dc","partial":74},{"job":163697395404,"cc":"ME","asset":{"id":18294375854,"name":"ME-surface-europe-20261229","bytes":28238943,"digest":"sha256:d5130941e3c4945d1ed9057f0f7755b09e66560a3da9812a730950ba04245799"},"n":51,"bytes":28009267,"sha":"e220b928289fb583cd09badad2623ff8f6817e731b07d7c541ed883617023021","stageSha":"37f210fd081f87c7f349025cfaa954505a68f0a7318464d667b3940adaac64c8","partial":130},{"job":163699816458,"cc":"MK","asset":{"id":18294360840,"name":"MK-surface-europe-20261229","bytes":26373054,"digest":"sha256:5b3ce64b6041f7bce07e7578d21be5b93b34f6aacb675250075e16e9c67a2491"},"n":73,"bytes":26042979,"sha":"fca8eca7bb66283d5c3758308352d3d39d2a9667f3cc92a88e00cfef24b96e6c","stageSha":"7ac5d0ddb763631c1adf7676edb32eba4fd9880298d8cee96abab44dbcf73645","partial":118},{"job":163701421779,"cc":"AL","asset":{"id":18294508102,"name":"AL-surface-europe-20261229","bytes":50977524,"digest":"sha256:78ac50adcd70fc6bc6a6f0a513d05e2472613bce863f7cbc5004f14d16eb2ce0"},"n":102,"bytes":50513945,"sha":"5131410dbbd8f695cbe86c7403c3272f12a3e90322f152f23823f20512caa3f7","stageSha":"b4a38aec2ba47ca098cf25a56fd32f2753bc7d548feb272bd580f4e3095aceb9","partial":165}]''')
+          for row in rows:
+              a=json.load(open(row['cc']+'-surface-v3/v3-local-proof.json'))
+              assert a['country']==row['cc'] and a['stageVerified'] and not a['public'] and a['edition']=='surface-mp-v1'
+              assert a['assets']==row['n'] and a['bytes']==row['bytes'] and a['wouldBeManifestSHA256']==row['sha'] and a['excludedPartial']==row['partial'] and a['capital8kmSourceCoverage'] is True and a['gameplayProven'] is False
+          PY
+      - name: Nur getrennte verifizierte Teilabdeckungen veröffentlichen
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python3 -u surface-v1/publish-europe.py LU-surface-v3 --publish
+          python3 -u surface-v1/publish-europe.py ME-surface-v3 --publish
+          python3 -u surface-v1/publish-europe.py MK-surface-v3 --publish
+          python3 -u surface-v1/publish-europe.py AL-surface-v3 --publish
