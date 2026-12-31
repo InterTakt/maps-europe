@@ -14,6 +14,11 @@ BATCH3_PINS={"MT":["malta",9090952,0.1,0.06,14.5146,35.8989,"a8fa2fde8156eff6f24
 BATCH3=tuple(BATCH3_PINS)
 BATCH3_BYTES={"MT":[9090952,263],"IS":[65089020,207],"MD":[101854593,9563],"BG":[181317905,8633],"SK":[350983751,11578]}
 PINS.update(BATCH3_PINS)
+# Single exact next-stage pin, independently downloaded 31 Dec 2026.
+# Pristina city witness GeoNames 786714 (not district).
+BATCH4_PINS={'XK':['kosovo',30975226,0.1,0.06,21.16688,42.67272,'8a86ac658fb81ad6876be611a7c5e544','b4c60ac384cb1c4fd9925feeb88718a5c95aa0b9c1cd25138cfb0c7f4a034170']}
+BATCH4_BYTES={'XK':[30975226,4727]}
+PINS.update(BATCH4_PINS)
 def require(ok,msg):
     if not ok:raise ValueError(msg)
 def validate(pin):
@@ -21,9 +26,10 @@ def validate(pin):
     slug,cap,dx,dy,lon,lat,md5,poly=PINS[c]
     require(pin['sourceURL']==f'https://download.geofabrik.de/europe/{slug}/{slug}-261229.osm.pbf' and pin['polyURL']==f'https://download.geofabrik.de/europe/{slug}/{slug}.poly','Source URL mismatch')
     require(pin['officialMD5']==md5 and pin['polySHA256']==poly and 0<pin['bytes']<=cap and 0<pin['polyBytes']<=256*1024,'Source pin mismatch')
-    exact={**BATCH2_BYTES,**BATCH3_BYTES}
+    exact={**BATCH2_BYTES,**BATCH3_BYTES,**BATCH4_BYTES}
     if c in exact:require([pin['bytes'],pin['polyBytes']]==exact[c],'Exact pinned source length mismatch')
     require(re.fullmatch(r'[a-f0-9]{64}',pin['sourceSHA256']) and re.fullmatch(r'2026-12-29T\d{2}:\d{2}:\d{2}Z',pin['timestamp']),'Source SHA/time invalid')
+    if c=='XK':require(pin['sourceSHA256']=='2ff32293f2216c90cf88cb0deddbe2315ef086457a9626e988f19bf68bf43857' and pin['timestamp']=='2026-12-29T21:22:51Z','Exact Kosovo source SHA/time mismatch')
     return PINS[c]
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('country',choices=PINS);a=p.parse_args()
