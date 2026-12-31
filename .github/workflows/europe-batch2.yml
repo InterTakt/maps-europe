@@ -1,0 +1,42 @@
+name: InterTakt Europe batch 2 (EE → LV → BA → HR → LT; audit only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/europe-batch2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: europe-batch2-20261229
+  cancel-in-progress: false
+jobs:
+  ee:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: EE
+  lv:
+    needs: ee
+    if: needs.ee.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: LV
+  ba:
+    needs: lv
+    if: needs.lv.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: BA
+  hr:
+    needs: ba
+    if: needs.ba.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: HR
+  lt:
+    needs: hr
+    if: needs.hr.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: LT
+
