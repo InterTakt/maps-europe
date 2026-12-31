@@ -1,0 +1,50 @@
+name: Europe batch 3 resume (MD verified → BG → SK after network recovery; audit only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/europe-batch3-connectivity-resume.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: europe-batch3-20261229
+  cancel-in-progress: false
+jobs:
+  verify-md:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - name: Confirm actual Moldova success and prior Bulgaria connection failure
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe';rid=52914412285
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']=='81d8ad48e2561a331df2c3b5c14cc2a91e4b5bce' and run['path'].split('@')[0]=='.github/workflows/europe-batch3-island-resume.yml'
+          assert run['status']=='completed' and run['conclusion']=='failure'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          for jid,name,result in [(163819315094,'verify-mt','success'),(163819486863,'is / stage','success'),(163824617337,'md / stage','success'),(163829622246,'bg / stage','failure')]:
+              assert any(j['id']==jid and j['name']==name and j['conclusion']==result for j in jobs)
+          a=api(f'repos/{repo}/actions/artifacts/18310990206')
+          assert not a['expired'] and a['name']=='MD-surface-europe-20261229' and a['size_in_bytes']==69720841 and a['digest']=='sha256:ad4568288a6e497dcd682974e9f775f20b6aea9456a7258d0d56f3f4ceed6d92' and a['workflow_run']['id']==rid
+          print('Prior exact Moldova stage retained; Bulgaria pre-download connectivity failure, official pinned metadata reachable again.')
+          PY
+  bg:
+    needs: verify-md
+    if: needs.verify-md.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: BG
+  sk:
+    needs: bg
+    if: needs.bg.result == 'success'
+    uses: ./.github/workflows/map-europe-batch3-unit.yml
+    with:
+      country: SK
