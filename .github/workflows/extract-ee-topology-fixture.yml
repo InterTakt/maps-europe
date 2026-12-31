@@ -52,7 +52,8 @@ jobs:
           selected={}
           for e in m['pakete']:
               west,south,east,north=e['bbox']
-              if not any(west<=p[0]<=east and south<=p[1]<=north for p in wanted.values()):continue
+              if not any(west<=p[0]<=east and south<=p[1]<=north for p in wanted.values()) and not (west<=26.0200533 and east>=25.6685726 and south<=58.1928571 and north>=57.8974178):continue
+              if set(selected)==set(wanted):break
               assert e['coverage']=='full' and e['snapshot']['parent_sha256']=='32f8da9fa96cb4289f4da54397d19a3b56381a1767515d7fbd0bd400b3eecb5c'
               p=root/'assets'/e['file'];assert p.stat().st_size==e['bytes'] and sha(p.read_bytes())==e['sha256']
               d=read_map(p);items={(x['type'],x['id']):x for x in d['elements']}
