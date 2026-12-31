@@ -226,6 +226,9 @@ def prepare(src,polygon,out,country,continent,source_url,width=.1,height=.06,rel
     assert len(entries)+len(partial)==len(tiles)
     final={**plan,'prepared':True,'public':False,'count':len(entries),'unavailableCount':len(partial),'completeRectanglesBytes':sum(x['bytes'] for x in entries),'partialBytes':sum(x['bytes'] for x in partial),'totalBytes':sum(x['bytes'] for x in entries+partial),'maxAssetBytes':max(x['bytes'] for x in entries+partial),'maxRawBytes':max(x['rawBytes'] for x in entries+partial),'elapsedSeconds':round(time.monotonic()-t0),'sizeBlocked':len(large),'surfacePlan':surface_proof,'coverageStatus':'partial-border-neighbours-required' if partial else 'full-source-extract'}
     manifest={'version':1,'kartenformat':1,'veroeffentlicht':False,'country':country,'continent':continent,'coverageStatus':final['coverageStatus'],'pakete':entries}
+    if surface_proof.get('geometryComplete') is False:
+        manifest.update(geometryComplete=False,unresolvedGeometry=surface_proof['unresolvedGeometry'],unresolvedCoverage=surface_proof['unresolvedCoverage'])
+        final.update(geometryComplete=False,unresolvedGeometry=surface_proof['unresolvedGeometry'],unresolvedCoverage=surface_proof['unresolvedCoverage'])
     (out/'manifest-v1-staging.json').write_text(json.dumps(manifest,ensure_ascii=False,separators=(',',':'))+'\n')
     (out/'unavailable.json').write_text(json.dumps(partial,ensure_ascii=False,separators=(',',':'))+'\n')
     (out/'summary.json').write_text(json.dumps(final,ensure_ascii=False,indent=2)+'\n')
