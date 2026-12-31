@@ -1,0 +1,100 @@
+name: InterTakt verified Bulgarian and Slovak immutable partial map editions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-bg-sk.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-bg-sk-20261229
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+      PUBLISH_REQUESTED: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Gate exact successful quarantine stage and both immutable artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          from pathlib import Path
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe';rid=52981038684
+          rows=json.loads('''[{"cc":"BG","job":164040236879,"artifact":{"id":18337102025,"name":"BG-surface-europe-20261229","bytes":146387274,"digest":"sha256:7b9d0b44d8331b0923a19c97cde08bddf28ba337981deede38a59df5b7e298e3"},"n":266,"bytes":144952307,"sha":"d145c02f512c7f831b460d248dc0cc3e03c613935ba408bceda1c90a19b793b8","manifestBytes":290524,"stageSha":"8f5f643722478559612ad57289b357ae7d13fd2ed17c9c4470d2e4347124b717","partial":306,"sourceSHA":"2dae82b7a282043d40e7c144d9f39f5e343aa3b7231b62d5ceafb74fb6f2c21a","capital":true},{"cc":"SK","job":164047298981,"artifact":{"id":18339981487,"name":"SK-surface-europe-20261229","bytes":260826487,"digest":"sha256:668c0d63bb0b150b313e210bf84e6f921b6b0b61cde31a772860570e7e6308e7"},"n":147,"bytes":260137399,"sha":"e99a888dcce5ea4824a281cc1db486e748d7e70f2fe5d7a46e151c7f38abf887","manifestBytes":161305,"stageSha":"c4ec87ef9883721d2522caa2afa010b78af7c02f45787894bccc5ea76ff19c77","partial":222,"sourceSHA":"e130216ef02f538275539f50afe3e188a167624ee3f6ecf1e46afc5b8a8c7e65","capital":false}]''')
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['id']==rid and run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']=='4e931605169336f12bea63c49c36fc202c1d894b' and run['path'].split('@')[0]=='.github/workflows/europe-batch3-bg-quarantine-resume.yml'
+          assert run['status']=='completed' and run['conclusion']=='success'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          for jid,name in [(164039990766,'verify-md-and-bg-fixture'),(164040236879,'bg / stage'),(164047298981,'sk / stage')]:
+              assert any(j['id']==jid and j['name']==name and j['conclusion']=='success' for j in jobs)
+          for row in rows:
+              x=row['artifact'];a=api(f'repos/{repo}/actions/artifacts/{x["id"]}')
+              assert not a['expired'] and a['name']==x['name'] and a['size_in_bytes']==x['bytes'] and a['digest']==x['digest'] and a['workflow_run']['id']==rid
+          Path('pinned-stage-rows.json').write_text(json.dumps(rows))
+          PY
+      - name: BG laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: BG-surface-europe-20261229
+          path: BG-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52981038684
+      - name: SK laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: SK-surface-europe-20261229
+          path: SK-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52981038684
+      - name: Verify every map, authoritatively bind manifest and incomplete geometry disclosures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          python -m compileall -q surface-v1
+          echo '8f5f643722478559612ad57289b357ae7d13fd2ed17c9c4470d2e4347124b717  BG-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py BG-surface-v3
+          echo 'c4ec87ef9883721d2522caa2afa010b78af7c02f45787894bccc5ea76ff19c77  SK-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py SK-surface-v3
+          PYTHONPATH=surface-v1 python3 - <<'PY'
+          import json
+          from surface_relations import QUARANTINED_BG
+          rows=json.load(open('pinned-stage-rows.json'))
+          for row in rows:
+              root=row['cc']+'-surface-v3/'
+              a=json.load(open(root+'v3-local-proof.json'))
+              m=json.load(open(root+'manifest-v3-staging.json'))
+              assert a['country']==row['cc'] and a['stageVerified'] and not a['public'] and a['edition']=='surface-mp-v1'
+              assert a['assets']==row['n'] and a['bytes']==row['bytes'] and a['wouldBeManifestSHA256']==row['sha'] and a['wouldBeManifestBytes']==row['manifestBytes'] and a['excludedPartial']==row['partial'] and a['sourceSHA256']==row['sourceSHA'] and a['capital8kmSourceCoverage'] is row['capital'] and a['gameplayProven'] is False
+              assert m['coverageStatus']=='partial-border-neighbours-required'
+              if row['cc']=='BG':
+                  assert a['geometryComplete'] is m['geometryComplete'] is False
+                  assert a['unresolvedCoverage']==m['unresolvedCoverage']=='conservative-raw-closure-bbox-not-water'
+                  q=a['unresolvedGeometry'];assert q==m['unresolvedGeometry'] and len(q)==3 and {x['relation'] for x in q}==set(QUARANTINED_BG)
+                  assert all(x['rawRecordsRetained'] is True and x['closureFingerprint']==QUARANTINED_BG[x['relation']][0] and x['geometryStatus']=='unresolved-not-rendered' for x in q)
+              else:
+                  assert a.get('geometryComplete',True) and not a.get('unresolvedGeometry') and a['capital8kmSourceCoverage'] is False
+          print('BG three raw-preserved unresolved roots; SK Bratislava 8 km coverage not proven; both explicitly partial.')
+          PY
+      - name: Publish only exact immutable country data (never central index)
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python3 -u surface-v1/publish-europe.py BG-surface-v3 --publish
+          python3 -u surface-v1/publish-europe.py SK-surface-v3 --publish
