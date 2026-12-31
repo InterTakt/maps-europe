@@ -79,14 +79,21 @@ def polygons(relation,ways,nodes,relations=None):
         ref=m['ref'];need(ref not in seen and ref in ways,'Missing or duplicate member way '+str(ref));seen.add(ref)
         (inner if role=='inner' else outer).append((ref,ways[ref]))
     need(bool(outer),'Multipolygon has no outer ring')
-    rings=[xy_ring(r,nodes) for r in chains(outer)]
+    outer_refs=chains(outer)
+    outer_ids=[set(r[:-1]) for r in outer_refs]
+    rings=[xy_ring(r,nodes) for r in outer_refs]
     parts=[{'outer':pts,'inner':[]} for pts,_area in rings];areas=[area for _pts,area in rings]
     for h in chains(inner):
         pts,_=xy_ring(h,nodes)
         # Candidate outer must contain all vertices; smallest containing outer
         # assigns nested islands deterministically. Prep audit additionally
         # verifies complete polygon topology with Shapely.
-        possible=[i for i,x in enumerate(parts) if all(inside(p,x['outer']) for p in pts[:-1])]
+        possible=[]
+        for i,x in enumerate(parts):
+            shared=set(h[:-1]) & outer_ids[i]
+            # Permit only one EXACT shared OSM vertex; no arbitrary boundary tolerance.
+            if len(shared)<=1 and all(inside(p,x['outer']) or nid in shared for nid,p in zip(h[:-1],pts[:-1])):
+                possible.append(i)
         need(bool(possible),'Hole outside all outer rings')
         parts[min(possible,key=lambda i:areas[i])]['inner'].append(pts)
     return parts
