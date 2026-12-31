@@ -1,0 +1,34 @@
+name: Bulgaria relation official source history
+on:
+  push:
+    paths:
+      - '.github/workflows/history-bulgaria-relations.yml'
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          set -euo pipefail
+          for kind_id in relation:18142180 relation:19437230 relation:19437231 relation:8473115 way:375200860 way:1322453013; do
+            kind=${kind_id%:*}
+            id=${kind_id#*:}
+            url="https://api.openstreetmap.org/api/0.6/$kind/$id/history"
+            file="$kind-$id.xml"
+            status=$(curl --proto '=https' --proto-redir '=https' --location --retry 1 --max-time 40 --max-filesize 10000000 -A 'InterTakt maps public OSM source audit' --silent --show-error -w '%{http_code}' "$url" -o "$file") || status=network_error
+            echo "HISTORY_HTTP $kind $id $status"
+            if [ "$status" != 200 ]; then continue; fi
+            python3 - "$file" "$kind" <<'PY'
+          import sys,xml.etree.ElementTree as ET,json
+          file,kind=sys.argv[1:]
+          for r in ET.parse(file).getroot().findall(kind):
+              o={k:r.get(k) for k in ('id','version','timestamp','visible')}
+              o['tags']={t.get('k'):t.get('v') for t in r.findall('tag')}
+              o['members']=[dict(m.attrib) for m in r.findall('member')]
+              if kind=='way':o['nodes']=[n.get('ref') for n in r.findall('nd')]
+              print('OFFICIAL_HISTORY',json.dumps(o,ensure_ascii=False))
+          PY
+          done
