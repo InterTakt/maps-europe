@@ -1,0 +1,53 @@
+name: Diagnose Bulgaria water relation containment
+on:
+  push:
+    paths:
+      - '.github/workflows/diagnose-bulgaria-relations.yml'
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --max-time 300 --max-filesize 181317905 https://download.geofabrik.de/europe/bulgaria/bulgaria-261229.osm.pbf -o bulgaria.pbf
+          echo '2dae82b7a282043d40e7c144d9f39f5e343aa3b7231b62d5ceafb74fb6f2c21a  bulgaria.pbf' | sha256sum -c
+          PYTHONPATH=surface-v1 python - <<'PY'
+          from surface_plan import source_inventory,area_shape,prove_duplicate_hole
+          from surface_relations import polygons,chains,xy_ring,inside,relation_members
+          from pathlib import Path
+          from shapely.geometry import Polygon
+          from shapely.validation import explain_validity
+          import json
+          roots,rels,ways,nodes=source_inventory(Path('bulgaria.pbf'))
+          wrefs={k:v['nodes'] for k,v in ways.items()}
+          xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
+          for rid,r in sorted(roots.items()):
+              try:area_shape(polygons(r,wrefs,xy,rels,duplicate_proof=prove_duplicate_hole))
+              except ValueError as e:
+                  print('INVALID_ROOT',rid,repr(e),json.dumps(r))
+                  if str(e)!='Hole outside all outer rings':continue
+                  mem=list(relation_members(r,rels))
+                  outer=chains([(m['ref'],wrefs[m['ref']]) for m in mem if m['type']=='way' and m['role']=='outer'])
+                  inner=chains([(m['ref'],wrefs[m['ref']]) for m in mem if m['type']=='way' and m['role']=='inner'])
+                  for j,h in enumerate(inner):
+                      hp,_=xy_ring(h,xy);hg=Polygon(hp)
+                      for i,o in enumerate(outer):
+                          op,_=xy_ring(o,xy);og=Polygon(op)
+                          shared=set(h[:-1])&set(o[:-1])
+                          bad=[(nid,p) for nid,p in zip(h[:-1],hp[:-1]) if not inside(p,op) and nid not in shared]
+                          info={'root':rid,'hole':j,'shell':i,'holeNodes':len(h)-1,'shellNodes':len(o)-1,'holeArea':hg.area,'shellArea':og.area,'holeValidity':explain_validity(hg),'shellValidity':explain_validity(og),'shared':sorted(shared),'badVertices':bad[:10],'badCount':len(bad),'holeBBox':hg.bounds,'outerBBox':og.bounds}
+                          if hg.is_valid and og.is_valid:
+                              info.update(covers=og.covers(hg),outsideArea=hg.difference(og).area,boundaryIntersection=hg.boundary.intersection(og.boundary).wkt[:1000])
+                          print('HOLE_PAIR',json.dumps(info))
+          print('INVENTORY',len(roots),len(rels),len(ways),len(nodes))
+          PY
