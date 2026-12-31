@@ -13,13 +13,13 @@ spec=importlib.util.spec_from_file_location('legacy_publisher',base)
 v1=importlib.util.module_from_spec(spec);spec.loader.exec_module(v1)
 REPO=v1.REPO;require=v1.require;sha=v1.sha
 from europe_plan import PINS,validate
-from release_shards import validate_shards,MAX_PACKAGES_PER_RELEASE
+from release_shards import validate_shards,MAX_PACKAGES_PER_RELEASE,canonical_file
 PILOTS={k:(v[0],v[4],v[5]) for k,v in PINS.items()}
 def stage(root,pin):
     country=pin['country'];require(country in PILOTS and pin['date']=='2026-12-29','Pilot country/date invalid');slug,lon,lat=PILOTS[country]
     require(pin['sourceURL']=='https://download.geofabrik.de/europe/'+slug+'/'+slug+'-261229.osm.pbf' and re.fullmatch(r'[a-f0-9]{64}',pin['sourceSHA256']) and re.fullmatch(r'[a-f0-9]{64}',pin['polySHA256']) and re.fullmatch(r'[a-f0-9]{32}',pin['officialMD5']) and re.fullmatch(r'2026-12-29T\d{2}:\d{2}:\d{2}Z',pin['timestamp']),'Source pin invalid')
     validate(pin)
-    F=re.compile(country.lower()+r'-20261229-surface-mp-v1-x\d{4}-y\d{4}-[1-4]x[1-4]\.osm\.itosm2\.gz');TAG=re.compile('karten-2026-12-29-'+country.lower()+r'-surface-mp-v1-merged-compact-\d{2}')
+    TAG=re.compile('karten-2026-12-29-'+country.lower()+r'-surface-mp-v1-merged-compact-\d{2}')
     root=root.resolve();m=json.loads((root/'manifest-v3-staging.json').read_text());s=json.loads((root/'summary.json').read_text());c=json.loads((root/'compact_conversion.json').read_text());a=json.loads((root/'grouped-source-audit.json').read_text());original=json.loads((root/'grouped-source-manifest.json').read_text())
     require(m['version']==1 and m['kartenformat']==3 and m['veroeffentlicht'] is False and c['public'] is False and c['exactRoundtrip'] and s['prepared'] and s['country']==country and s['grouped'],'V3-Staging unvollständig')
     require(s['source']['parent_sha256']==pin['sourceSHA256'] and s['source']['coverage_sha256']==pin['polySHA256'] and s['source']['zeitstand']==pin['timestamp'] and s['source']['parent_url']==pin['sourceURL'],'Pinned source mismatch')
@@ -29,7 +29,7 @@ def stage(root,pin):
     expected_shards=validate_shards(country,m['pakete'])
     old={x['file']:x for x in original['pakete']};groups=defaultdict(list);names=set();ncompact=0
     for e in m['pakete']:
-        require(F.fullmatch(e['file']) and TAG.fullmatch(e['releaseTag']) and e['file'] not in names and e['coverage']=='full' and e['country']==country and e['compiled'] is False and 0<e['bytes']<=MAX_REMOTE,'Ungültiges V3-Asset')
+        require(e['file']==canonical_file(country,e['bbox'],PINS[country][2],PINS[country][3]) and TAG.fullmatch(e['releaseTag']) and e['file'] not in names and e['coverage']=='full' and e['country']==country and e['compiled'] is False and 0<e['bytes']<=MAX_REMOTE,'Ungültiges V3-Asset')
         names.add(e['file'])
         a=e['file'].replace('.osm.itosm2.gz','.osm.json.gz');o=old.pop(a,None);require(o is not None,'V1-Ursprung fehlt')
         require(all(e[k]==o[k] for k in ('bbox','snapshot','rawBytes','elements')) and e['snapshot']=={'parent_sha256':s['source']['parent_sha256'],'zeitstand':s['source']['zeitstand'],'edition':'surface-mp-v1'},'OSM-Gebiet/Snapshot/Objekte abweichend')
@@ -62,5 +62,6 @@ def main(root,pinfile):
     (root/'v3-local-proof.json').write_text(json.dumps(proof,ensure_ascii=False,indent=2)+'\n')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('root',type=Path);p.add_argument('--pin',required=True,type=Path);a=p.parse_args();main(a.root,a.pin)
+
 
 
