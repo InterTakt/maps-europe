@@ -73,3 +73,22 @@ class SurfaceTests(unittest.TestCase):
     shell=[(0,0),(4,0),(4,4),(0,4),(0,0)]
     invalid=[(1,1),(3,3),(1,3),(3,1),(1,1)]
     with self.assertRaises(ValueError):prove_duplicate_hole(shell,invalid,invalid)
+
+ def test_positive_direct_self_identity_closure_and_raw_roundtrip(self):
+    root={**self.parent,'members':[{'type':'way','ref':100,'role':'outer'},{'type':'way','ref':101,'role':'outer'},{'type':'way','ref':102,'role':'inner'},{'type':'relation','ref':65901,'role':'outer'}]}
+    before=repr(root)
+    with patch('surface_plan.source_inventory',return_value=({65901:root},{65901:root},self.ways,self.nodes)),patch('surface_plan.digest',return_value='a'*64):
+        p=plan_water('fixture',[{'bbox':[.1,.1,.2,.2]},{'bbox':[1.1,1.1,1.2,1.2]}])
+    self.assertEqual(p['proof']['positiveSelfReferences'],[65901])
+    self.assertEqual(p['per_tile'],[{65901},set()])
+    raw=expected_tile(p,0)
+    self.assertEqual(raw[('relation',65901)],root)
+    self.assertEqual(repr(root),before)
+    d={'bounds':[0,0,4,4],'quelle':{'art':'pbf-ausschnitt','lizenz':'ODbL 1.0','attribution':'© OpenStreetMap-Mitwirkende','parent_sha256':'a'*64,'zeitstand':'2026-12-29T00:00:00Z','edition':'surface-mp-v1'},'elements':list(raw.values())}
+    self.assertEqual(decode(encode(d)),d)
+    direct={**root,'members':root['members'][:-1]}
+    ways={i:o['nodes'] for i,o in self.ways.items()};nodes={i:(o['lon'],o['lat']) for i,o in self.nodes.items()}
+    self.assertEqual(polygons(root,ways,nodes,{65901:root}),polygons(direct,ways,nodes))
+    for bad in ([*root['members'][:-1],{'type':'relation','ref':65901,'role':'inner'}],[*root['members'],root['members'][-1]],[root['members'][-1]],[root['members'][0],root['members'][-1]]):
+        rr={**root,'members':bad}
+        with self.assertRaises(ValueError):polygons(rr,ways,nodes,{65901:rr})
