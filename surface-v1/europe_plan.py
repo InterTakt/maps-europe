@@ -9,6 +9,11 @@ BATCH2_PINS={"EE":["estonia",125701178,0.1,0.06,24.7536,59.437,"8cbe9ab99c302346
 BATCH2=tuple(BATCH2_PINS)
 BATCH2_BYTES={"EE":[125701178,4293],"LV":[142341306,4696],"BA":[163752659,12167],"HR":[203335161,17654],"LT":[225383854,8447]}
 PINS.update(BATCH2_PINS)
+# Batch 3 exact official dated source metadata; no latest fallback.
+BATCH3_PINS={"MT":["malta",9090952,0.1,0.06,14.5146,35.8989,"a8fa2fde8156eff6f2499f05800cf043","8f8435941862120b21516313cd5e50492e755970902182c544db5772e8f60998"],"IS":["iceland",65089020,0.2,0.12,-21.9426,64.1466,"db0152e91521ecce6176a59d5574ef2f","2c19f514be888d1b89802a20fbe43157188183dc9a0b49277ee891e68962bb79"],"MD":["moldova",101854593,0.1,0.06,28.8353,47.0105,"5fee4eaad4c5f6224da8235576c8d838","07aa3c2c5a1aa1b7515d51a6052088ad4fe848d65d232793528c99fdc8c74664"],"BG":["bulgaria",181317905,0.1,0.06,23.3219,42.6977,"b21b0cb7a759c413ea778c8ee4362d29","3b57c5073e24878406a2572135f845c1f89ac4c5a82d84ee01bdbfd467a4ea90"],"SK":["slovakia",350983751,0.1,0.06,17.1077,48.1486,"59c89b0034ee41f589e2e400b3f88a58","527054d374076434ac0dba8da500bd06ebb34b740e7fafcf59e5fc5993b3a7c7"]}
+BATCH3=tuple(BATCH3_PINS)
+BATCH3_BYTES={"MT":[9090952,263],"IS":[65089020,207],"MD":[101854593,9563],"BG":[181317905,8633],"SK":[350983751,11578]}
+PINS.update(BATCH3_PINS)
 def require(ok,msg):
     if not ok:raise ValueError(msg)
 def validate(pin):
@@ -16,11 +21,13 @@ def validate(pin):
     slug,cap,dx,dy,lon,lat,md5,poly=PINS[c]
     require(pin['sourceURL']==f'https://download.geofabrik.de/europe/{slug}/{slug}-261229.osm.pbf' and pin['polyURL']==f'https://download.geofabrik.de/europe/{slug}/{slug}.poly','Source URL mismatch')
     require(pin['officialMD5']==md5 and pin['polySHA256']==poly and 0<pin['bytes']<=cap and 0<pin['polyBytes']<=256*1024,'Source pin mismatch')
-    if c in BATCH2_BYTES:require([pin['bytes'],pin['polyBytes']]==BATCH2_BYTES[c],'Exact batch 2 source length mismatch')
+    exact={**BATCH2_BYTES,**BATCH3_BYTES}
+    if c in exact:require([pin['bytes'],pin['polyBytes']]==exact[c],'Exact pinned source length mismatch')
     require(re.fullmatch(r'[a-f0-9]{64}',pin['sourceSHA256']) and re.fullmatch(r'2026-12-29T\d{2}:\d{2}:\d{2}Z',pin['timestamp']),'Source SHA/time invalid')
     return PINS[c]
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('country',choices=PINS);a=p.parse_args()
     slug,cap,dx,dy,*_=PINS[a.country];print(slug,cap,dx,dy)
+
 
 
