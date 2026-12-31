@@ -13,6 +13,7 @@ spec=importlib.util.spec_from_file_location('legacy_publisher',base)
 v1=importlib.util.module_from_spec(spec);spec.loader.exec_module(v1)
 REPO=v1.REPO;require=v1.require;sha=v1.sha
 from europe_plan import PINS,validate
+from release_shards import validate_shards,MAX_PACKAGES_PER_RELEASE
 PILOTS={k:(v[0],v[4],v[5]) for k,v in PINS.items()}
 def stage(root,pin):
     country=pin['country'];require(country in PILOTS and pin['date']=='2026-12-29','Pilot country/date invalid');slug,lon,lat=PILOTS[country]
@@ -25,6 +26,7 @@ def stage(root,pin):
     require(c['manifestSHA256']==sha(root/'manifest-v3-staging.json') and c['sourceAuditSHA256']==sha(root/'grouped-source-audit.json') and c['sourceManifestSHA256']==sha(root/'grouped-source-manifest.json') and a['mergedManifestSHA256']==c['sourceManifestSHA256'],'V3-Auditbindung falsch')
     wa=a.get('surfaceAudit',{});require(wa==c.get('surfaceAudit') and wa.get('exactSourceClosure') is True and wa.get('exactTileCoverage') is True and wa.get('edition')=='surface-mp-v1' and wa.get('sourceSHA256')==s['source']['parent_sha256'] and type(wa.get('waterRelations')) is int and wa['waterRelations']>=0,'Source-water audit binding failed')
     require(a['exactPartition'] and a['exactOSMUnion'] and a['geometryCoverageVerified'] and a['audited']==s['count']==len(m['pakete'])==len(original['pakete']) and s['sizeBlocked']==0 and s['worst3x3SourceMosaicRawBytes']<=MAX_LOGICAL,'V1-Quellaudit oder Clientgrenze unzulässig')
+    expected_shards=validate_shards(country,m['pakete'])
     old={x['file']:x for x in original['pakete']};groups=defaultdict(list);names=set();ncompact=0
     for e in m['pakete']:
         require(F.fullmatch(e['file']) and TAG.fullmatch(e['releaseTag']) and e['file'] not in names and e['coverage']=='full' and e['country']==country and e['compiled'] is False and 0<e['bytes']<=MAX_REMOTE,'Ungültiges V3-Asset')
@@ -37,11 +39,11 @@ def stage(root,pin):
         p=root/'assets'/e['file'];require(p.is_file() and p.stat().st_size==e['bytes'] and sha(p)==e['sha256'],'V3-Asset beschädigt')
         groups[e['releaseTag']].append(e)
     require(not old and ncompact==c['converted'] and sum(x['bytes'] for x in original['pakete'])==c['sourceBytes'] and sum(x['bytes'] for x in m['pakete'])==c['compactBytes']==s['completeRectanglesBytes'],'V3-Gesamtbilanz abweichend')
-    require(all(len(x)<=900 for x in groups.values()),'Zu viele Assets/Release')
+    require({tag:len(es) for tag,es in groups.items()}==expected_shards and all(len(x)<=MAX_PACKAGES_PER_RELEASE for x in groups.values()),'Noncanonical release shard counts')
     require(ncompact==len(m['pakete']) and c['legacy']==0,'V3 all compact required')
     # Fine-grid Luxembourg: whole source union logical bound is conservative.
     require(country!='LU' or sum(e['rawBytes'] for e in original['pakete'])<=MAX_LOGICAL,'Fine-grid LU aggregate cap')
-    require(len(m['pakete'])<=300,'First batch publication cap (conservative request budget)')
+    # Whole-country and shard caps already enforced by the explicit allowlist above.
     return s,m,groups
 
 def main(root,pinfile):
@@ -54,7 +56,7 @@ def main(root,pinfile):
     # Validate exactly the candidate public manifest serialization; do not write
     # a file marked published, commit an index or touch the GitHub API.
     raw=(json.dumps(final,ensure_ascii=False,separators=(',',':'))+'\n').encode()
-    require(len(raw)<=2*1024*1024,'V3 country manifest exceeds client bound')
+    require(len(raw)<=1024*1024,'V3 country manifest exceeds client bound')
     proof={'stageVerified':True,'public':False,'country':country,'sourcePin':pin,'fullFractionSourcePolygon':s['fullFractionSourcePolygon'],'capital8kmSourceCoverage':capital,'gameplayProven':False,'edition':'surface-mp-v1','assets':len(entries),'bytes':s['completeRectanglesBytes'],'excludedPartial':s['unavailableCount'],'wouldBeManifestSHA256':hashlib.sha256(raw).hexdigest(),'wouldBeManifestBytes':len(raw),'releaseTags':sorted(groups),'sourceSHA256':s['source']['parent_sha256']}
     print('LOCAL V3 VERIFIED',json.dumps(proof,ensure_ascii=False),flush=True)
     (root/'v3-local-proof.json').write_text(json.dumps(proof,ensure_ascii=False,indent=2)+'\n')
