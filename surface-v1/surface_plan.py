@@ -24,6 +24,14 @@ def closure(r,rel,ancestors=()):
             need(m['ref'] in rel,'Missing nested surface relation')
             result.update(closure(rel[m['ref']],rel,ancestors+(rid,)))
     return result
+def prove_duplicate_hole(outer,first,duplicate):
+    """Coverage proof for exact duplicate visual negative rings, raw OSM unchanged."""
+    shell=Polygon(outer);a=Polygon(first);b=Polygon(duplicate)
+    need(shell.is_valid and a.is_valid and b.is_valid and a.area>0 and b.area>0,'Invalid exact duplicate hole')
+    need(a.equals(b) and shell.covers(a) and shell.covers(b) and a.symmetric_difference(b).is_empty,'Duplicate hole geometry not identical or outside shell')
+    # Set subtraction of equal negative areas is idempotent.
+    one=shell.difference(a);both=shell.difference(a).difference(b)
+    need(one.equals(both) and abs(one.area-both.area)<=max(1e-14,one.area*1e-8),'Duplicate hole set subtraction proof failed')
 def area_shape(parts):
     # The dependency-free helper accepts exactly one shared OSM vertex;
     # prove actual whole-hole containment (not merely the point list).
@@ -112,7 +120,7 @@ def plan_water(src,tiles,require_at=False):
     rel_targets=collections.defaultdict(set);way_targets=collections.defaultdict(set);label_targets=collections.defaultdict(set)
     per_tile=[set() for _ in tiles];repaired=[];special={};root_cells=0
     for rid,r in sorted(roots.items()):
-        pp=polygons(r,wrefs,xy,rels);geom,fixed=area_shape(pp)
+        pp=polygons(r,wrefs,xy,rels,duplicate_proof=prove_duplicate_hole);geom,fixed=area_shape(pp)
         if fixed:repaired.append(rid)
         targets={int(i) for i in tree.query(geom,predicate='intersects')}
         if rid in (65901,32484):special[str(rid)]={'targets':len(targets),'parts':len(pp),'holes':sum(len(p['inner']) for p in pp),'bounds':list(geom.bounds)}
