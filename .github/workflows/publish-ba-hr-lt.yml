@@ -1,0 +1,103 @@
+name: InterTakt Bosnia and Herzegovina, Croatia and Lithuania verified immutable map editions publication
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-ba-hr-lt.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-ba-hr-lt-20261229
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+      PUBLISH_REQUESTED: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify the three exact completed audited country stages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          from pathlib import Path
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe'
+          rows=json.loads('''[{"cc":"BA","run":52896476561,"runSha":"24400055adee108d76cdfddc47d86f4fbedd1786","runPath":".github/workflows/verify-ba-water-fix.yml","runConclusion":"failure","job":163761364439,"asset":{"id":18303775130,"name":"BA-surface-europe-20261229","bytes":144877027,"digest":"sha256:0d6b709a39e1c1eda00b28b1ff92e6e1b8e398c486da7ac49cdde168159ebb96"},"n":211,"bytes":144043177,"sha":"40bebe65815f0b6d4fa3f7f4bed48454a8599b22b74b5bc66397bcb84cacf5b9","manifestBytes":234768,"stageSha":"87ac0a249d7367fb47a20264cf303e7a5a850f85182b83fca8d4ca6458c3fc48","partial":215,"sourceSHA":"d6d109a5e48ccbcdf0f15c09c322aa8d1af4688c4df504236397360f41c33f50"},{"cc":"HR","run":52903139731,"runSha":"2057472e0f5fa3a7c418d3afefbb1a56dfc6359a","runPath":".github/workflows/europe-batch2-sharded-resume.yml","runConclusion":"success","job":163782568329,"asset":{"id":18305111946,"name":"HR-surface-europe-20261229","bytes":150629269,"digest":"sha256:67b017b5bca1b41fb2868ab1d79d54760ab00826526fe7c4e7e43078929a5987"},"n":322,"bytes":149219990,"sha":"c86693cead0edbdfffe43ed7bc22993850f60d4734915880bf712887e4ecfb88","manifestBytes":347789,"stageSha":"ce8d960d763bb7b4a1cd1f1f94e1412411de06d0ffc73af2d814e97afcba1774","partial":416,"sourceSHA":"d0a9171f4de8b04793136ca0092888470f63627e2560d2a71d4537379056e8c9"},{"cc":"LT","run":52903139731,"runSha":"2057472e0f5fa3a7c418d3afefbb1a56dfc6359a","runPath":".github/workflows/europe-batch2-sharded-resume.yml","runConclusion":"success","job":163790392129,"asset":{"id":18306820930,"name":"LT-surface-europe-20261229","bytes":166226990,"digest":"sha256:47e37bb5ad78ce909fb3075f947fb7fae4f8c9de5dac8dc59799c67ebcf4593e"},"n":233,"bytes":165131463,"sha":"2921c60fe6aabe91e0188ba76fb49e33cc3bc471af153c37bc4dee40cd57bb5c","manifestBytes":254977,"stageSha":"1747fdc3d68872b74e177103de85426c80d978dd8f50ae95157bef180e2771be","partial":255,"sourceSHA":"bd6e3e6a48fda3515861792541d7445135d2b2cbbc58b674e35b25259b8ba4ae"}]''')
+          for row in rows:
+              rid=row['run'];run=api(f'repos/{repo}/actions/runs/{rid}')
+              assert run['id']==rid and run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']==row['runSha']
+              assert run['status']=='completed' and run['conclusion']==row['runConclusion'] and run['path'].split('@')[0]==row['runPath']
+              jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+              assert any(j['id']==row['job'] and j['name']==row['cc'].lower()+' / stage' and j['conclusion']=='success' for j in jobs)
+              if row['cc']=='BA':
+                  assert any(j['id']==163760743085 and j['name']=='verify' and j['conclusion']=='success' for j in jobs)
+              else:
+                  assert any(j['id']==163782501806 and j['name']=='verify-ba' and j['conclusion']=='success' for j in jobs)
+              x=row['asset'];a=api(f'repos/{repo}/actions/artifacts/{x["id"]}')
+              assert not a['expired'] and a['name']==x['name'] and a['size_in_bytes']==x['bytes'] and a['digest']==x['digest'] and a['workflow_run']['id']==rid
+          Path('pinned-stage-rows.json').write_text(json.dumps(rows))
+          print('Pinned verified BA, HR and LT stage artifacts confirmed; BA later-country failure is separate.')
+          PY
+      - name: BA laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: BA-surface-europe-20261229
+          path: BA-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52896476561
+      - name: HR laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: HR-surface-europe-20261229
+          path: HR-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52903139731
+      - name: LT laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: LT-surface-europe-20261229
+          path: LT-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52903139731
+      - name: Independently reverify every package and each exact immutable manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          echo '87ac0a249d7367fb47a20264cf303e7a5a850f85182b83fca8d4ca6458c3fc48  BA-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py BA-surface-v3
+          echo 'ce8d960d763bb7b4a1cd1f1f94e1412411de06d0ffc73af2d814e97afcba1774  HR-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py HR-surface-v3
+          echo '1747fdc3d68872b74e177103de85426c80d978dd8f50ae95157bef180e2771be  LT-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py LT-surface-v3
+          python3 - <<'PY'
+          import json
+          rows=json.load(open('pinned-stage-rows.json'))
+          for row in rows:
+              a=json.load(open(row['cc']+'-surface-v3/v3-local-proof.json'))
+              assert a['country']==row['cc'] and a['stageVerified'] and not a['public'] and a['edition']=='surface-mp-v1'
+              assert a['assets']==row['n'] and a['bytes']==row['bytes'] and a['wouldBeManifestSHA256']==row['sha'] and a['wouldBeManifestBytes']==row['manifestBytes'] and a['excludedPartial']==row['partial'] and a['sourceSHA256']==row['sourceSHA'] and a['capital8kmSourceCoverage'] is True and a['gameplayProven'] is False
+          PY
+      - name: Publish only independently verified partial coverage country editions
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python3 -u surface-v1/publish-europe.py BA-surface-v3 --publish
+          python3 -u surface-v1/publish-europe.py HR-surface-v3 --publish
+          python3 -u surface-v1/publish-europe.py LT-surface-v3 --publish
