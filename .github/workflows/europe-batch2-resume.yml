@@ -1,0 +1,69 @@
+name: InterTakt Europe batch 2 resume (verified EE → LV → BA → HR → LT; audit only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/europe-batch2-resume.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: europe-batch2-20261229
+  cancel-in-progress: false
+jobs:
+  verify-ee:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify exact completed Estonia stage, artifact and corrected pipeline
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          repo='InterTakt/maps-europe';rid=52890074082
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['id']==rid and run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']=='578a1040ece30bc7a3c83ff627c8a9201afac5c3'
+          assert run['status']=='completed' and run['conclusion']=='success' and run['path'].split('@')[0]=='.github/workflows/verify-ee-water-fix.yml'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          for jid,name in [(163739684776,'verify'),(163741085134,'ee / stage')]:
+              assert any(j['id']==jid and j['name']==name and j['conclusion']=='success' for j in jobs)
+          a=api(f'repos/{repo}/actions/artifacts/18299144420')
+          assert not a['expired'] and a['name']=='EE-surface-europe-20261229' and a['size_in_bytes']==122084688 and a['digest']=='sha256:3a8e256d34cca86042215085053975a68d4f9fa93677eb5e1c1d8943e109adf1' and a['workflow_run']['id']==rid
+          pins={'surface-v1/surface_relations.py':'92860785f5af4b1ae1707b96fc4d70c11289f266','surface-v1/surface_plan.py':'242d4d39415fadcc45a109b2aa01d7b23ae9386f','surface-v1/test_surface_stage.py':'388ae5452012ea27de5ba882d7f2abd1df85c2a9','.github/workflows/map-europe-unit.yml':'002eec8f556f845b2d313544e60aa0cb25f03a74','surface-v1/europe_plan.py':'f4d0bdf4a4414f7255c9ad85042ff1b0c236763b'}
+          for path,sha in pins.items():
+              assert subprocess.check_output(['git','hash-object',path],text=True).strip()==sha,path
+          print('Estonia verified exact artifact and corrected pipeline; no rerun needed.')
+          PY
+  lv:
+    needs: verify-ee
+    if: needs.verify-ee.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: LV
+  ba:
+    needs: lv
+    if: needs.lv.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: BA
+  hr:
+    needs: ba
+    if: needs.ba.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: HR
+  lt:
+    needs: hr
+    if: needs.hr.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: LT
