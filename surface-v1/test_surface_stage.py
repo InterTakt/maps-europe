@@ -1,8 +1,8 @@
 import unittest
 from unittest.mock import patch
 from shapely.geometry import box
-from surface_plan import plan_water,expected_tile,area_shape,closure
-from surface_relations import polygons
+from surface_plan import plan_water,expected_tile,area_shape,closure,prove_duplicate_hole
+from surface_relations import polygons,exact_ring_key
 from itosm_codec import encode,decode
 class SurfaceTests(unittest.TestCase):
  def setUp(self):
@@ -54,3 +54,22 @@ class SurfaceTests(unittest.TestCase):
  def test_touch_with_boundary_segment_rejected(self):
     a={'outer':[(0,0),(4,0),(4,4),(0,4),(0,2),(0,0)],'inner':[[(0,2),(0,1),(1,1),(0,2)]]}
     with self.assertRaises(ValueError):area_shape([a])
+
+ def test_exact_duplicate_negative_ring_retains_raw_members(self):
+    nodes={1:(0,0),2:(4,0),3:(4,4),4:(0,4),5:(1,1),6:(2,1),7:(2,2),8:(1,2),9:(2,2),10:(2,1),11:(1,1),12:(1,2)}
+    ways={1:[1,2,3,4,1],2:[5,6,7,8,5],3:[9,10,11,12,9]}
+    r={'id':1,'members':[{'type':'way','ref':1,'role':'outer'},{'type':'way','ref':2,'role':'inner'},{'type':'way','ref':3,'role':'inner'}]}
+    before=repr((r,ways,nodes))
+    parts=polygons(r,ways,nodes,duplicate_proof=prove_duplicate_hole)
+    self.assertEqual(len(parts[0]['inner']),1)
+    g,fixed=area_shape(parts);self.assertFalse(fixed);self.assertAlmostEqual(g.area,15)
+    self.assertEqual(repr((r,ways,nodes)),before)
+    self.assertEqual(exact_ring_key(parts[0]['inner'][0]),exact_ring_key([nodes[i] for i in ways[3]]))
+    near={**nodes,9:(2,2.0000001)}
+    different=polygons(r,ways,near,duplicate_proof=prove_duplicate_hole)
+    self.assertEqual(len(different[0]['inner']),2)
+    with self.assertRaises(ValueError):area_shape(different)
+ def test_duplicate_invalid_geometry_fails_source_proof(self):
+    shell=[(0,0),(4,0),(4,4),(0,4),(0,0)]
+    invalid=[(1,1),(3,3),(1,3),(3,1),(1,1)]
+    with self.assertRaises(ValueError):prove_duplicate_hole(shell,invalid,invalid)
