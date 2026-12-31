@@ -1,0 +1,103 @@
+name: InterTakt Malta, Iceland and Moldova verified immutable map editions publication
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-mt-is-md.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-mt-is-md-20261229
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+      PUBLISH_REQUESTED: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify the three exact completed audited country stages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          from pathlib import Path
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe'
+          rows=json.loads('''[{"cc":"MT","run":52910409372,"runSha":"4dcf1a989d97df15c072233736e01077a323d39f","runPath":".github/workflows/europe-batch3.yml","runConclusion":"failure","job":163806303036,"asset":{"id":18307665689,"name":"MT-surface-europe-20261229","bytes":6241640,"digest":"sha256:0cca3086fae42302791716fa2c2d083721476060bcdf06c19367150294dc1631"},"n":15,"bytes":6176100,"sha":"d548dc91608fa2f205581c70f24d7ec5cae866bc65c89d8529616fc5bc9fc062","manifestBytes":16709,"stageSha":"055833f40bfbfdb33895d4a261f85dd447702dccc46e1f22299c017c3a3c09f3","partial":35,"sourceSHA":"9d136ab17a95ab5376d8c169bcac75e2236426d6c299e4cb93922c864c4b0940"},{"cc":"IS","run":52914412285,"runSha":"81d8ad48e2561a331df2c3b5c14cc2a91e4b5bce","runPath":".github/workflows/europe-batch3-island-resume.yml","runConclusion":"failure","job":163819486863,"asset":{"id":18308848613,"name":"IS-surface-europe-20261229","bytes":56687589,"digest":"sha256:dd5331501a07f0d036987b17813a25d9852506e5fd2f8c6fe4ea3f5afc9529bd"},"n":167,"bytes":55463151,"sha":"d75c6f5d39e5a3390f8f0bf0aa30ceb611ebf3b1d7966346c7b1daf9a8f2f28e","manifestBytes":180037,"stageSha":"0e77e32308c0c221a6fff2ca07611fb1cce5546e68c1f27267fe1042db7cbdd3","partial":210,"sourceSHA":"f8e8e9759a5a84a378be733ebcf085a6fb0b73ebfa5819efdcbb708d07c9ab40"},{"cc":"MD","run":52914412285,"runSha":"81d8ad48e2561a331df2c3b5c14cc2a91e4b5bce","runPath":".github/workflows/europe-batch3-island-resume.yml","runConclusion":"failure","job":163824617337,"asset":{"id":18310990206,"name":"MD-surface-europe-20261229","bytes":69720841,"digest":"sha256:ad4568288a6e497dcd682974e9f775f20b6aea9456a7258d0d56f3f4ceed6d92"},"n":106,"bytes":69247821,"sha":"8a07c75c66955db489a1bb6f5166b35dd3f5fe29a0e3cc8e0e4c13153e5b78ec","manifestBytes":115847,"stageSha":"a81d328ad763fc85eccd28692ec12091ecda613e75941edf2719cf4f08544057","partial":217,"sourceSHA":"e024c8ff4ef07739638cd26fee3747ef5057c377e07d15b16271856d177bb0f2"}]''')
+          for row in rows:
+              rid=row['run'];run=api(f'repos/{repo}/actions/runs/{rid}')
+              assert run['id']==rid and run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']==row['runSha']
+              assert run['status']=='completed' and run['conclusion']==row['runConclusion'] and run['path'].split('@')[0]==row['runPath']
+              jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+              assert any(j['id']==row['job'] and j['name']==row['cc'].lower()+' / stage' and j['conclusion']=='success' for j in jobs)
+              if row['cc']=='MT':
+                  assert any(j['id']==163806239081 and j['name']=='verify-lt' and j['conclusion']=='success' for j in jobs)
+              else:
+                  assert any(j['id']==163819315094 and j['name']=='verify-mt' and j['conclusion']=='success' for j in jobs)
+              x=row['asset'];a=api(f'repos/{repo}/actions/artifacts/{x["id"]}')
+              assert not a['expired'] and a['name']==x['name'] and a['size_in_bytes']==x['bytes'] and a['digest']==x['digest'] and a['workflow_run']['id']==rid
+          Path('pinned-stage-rows.json').write_text(json.dumps(rows))
+          print('Pinned verified MT, IS and MD stage artifacts confirmed; later-country failures are separate.')
+          PY
+      - name: MT laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: MT-surface-europe-20261229
+          path: MT-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52910409372
+      - name: IS laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: IS-surface-europe-20261229
+          path: IS-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52914412285
+      - name: MD laden
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: MD-surface-europe-20261229
+          path: MD-surface-v3
+          github-token: ${{ github.token }}
+          repository: InterTakt/maps-europe
+          run-id: 52914412285
+      - name: Independently reverify every package and each exact immutable manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          echo '055833f40bfbfdb33895d4a261f85dd447702dccc46e1f22299c017c3a3c09f3  MT-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py MT-surface-v3
+          echo '0e77e32308c0c221a6fff2ca07611fb1cce5546e68c1f27267fe1042db7cbdd3  IS-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py IS-surface-v3
+          echo 'a81d328ad763fc85eccd28692ec12091ecda613e75941edf2719cf4f08544057  MD-surface-v3/manifest-v3-staging.json' | sha256sum -c -
+          python3 -u surface-v1/publish-europe.py MD-surface-v3
+          python3 - <<'PY'
+          import json
+          rows=json.load(open('pinned-stage-rows.json'))
+          for row in rows:
+              a=json.load(open(row['cc']+'-surface-v3/v3-local-proof.json'))
+              assert a['country']==row['cc'] and a['stageVerified'] and not a['public'] and a['edition']=='surface-mp-v1'
+              assert a['assets']==row['n'] and a['bytes']==row['bytes'] and a['wouldBeManifestSHA256']==row['sha'] and a['wouldBeManifestBytes']==row['manifestBytes'] and a['excludedPartial']==row['partial'] and a['sourceSHA256']==row['sourceSHA'] and a['capital8kmSourceCoverage'] is True and a['gameplayProven'] is False
+          PY
+      - name: Publish only independently verified partial coverage country editions
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python3 -u surface-v1/publish-europe.py MT-surface-v3 --publish
+          python3 -u surface-v1/publish-europe.py IS-surface-v3 --publish
+          python3 -u surface-v1/publish-europe.py MD-surface-v3 --publish
