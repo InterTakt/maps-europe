@@ -1,0 +1,48 @@
+name: Bulgaria exact unresolved source fixture
+on:
+  push:
+    paths:
+      - '.github/workflows/fixture-bulgaria-quarantine.yml'
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --max-time 300 --max-filesize 181317905 https://download.geofabrik.de/europe/bulgaria/bulgaria-261229.osm.pbf -o bulgaria.pbf
+          echo '2dae82b7a282043d40e7c144d9f39f5e343aa3b7231b62d5ceafb74fb6f2c21a  bulgaria.pbf' | sha256sum -c
+          mkdir -p fixture
+          PYTHONPATH=surface-v1 python - <<'PY'
+          from surface_plan import source_inventory,closure,canonical
+          from pathlib import Path
+          import hashlib,json
+          roots,rels,ways,nodes=source_inventory(Path('bulgaria.pbf'))
+          allr=set();allw=set();alln=set()
+          for rid in (18142180,19437230,19437231):
+              rs=closure(rels[rid],rels)
+              ws={m['ref'] for r in rs for m in rels[r]['members'] if m['type']=='way'}
+              ns={n for w in ws for n in ways[w]['nodes']}|{m['ref'] for r in rs for m in rels[r]['members'] if m['type']=='node'}
+              geom={'relations':[rels[r] for r in sorted(rs)],'ways':[[w,ways[w]['nodes']] for w in sorted(ws)],'nodes':[[n,[nodes[n]['lon'],nodes[n]['lat']]] for n in sorted(ns)]}
+              print('FINGERPRINT',rid,hashlib.sha256(canonical(geom)).hexdigest(),len(rs),len(ws),len(ns))
+              allr|=rs;allw|=ws;alln|=ns
+          raw={'version':0.6,'generator':'InterTakt exact public OSM fixture','elements':[nodes[n] for n in sorted(alln)]+[ways[w] for w in sorted(allw)]+[rels[r] for r in sorted(allr)]}
+          raw['source']={'parent_sha256':'2dae82b7a282043d40e7c144d9f39f5e343aa3b7231b62d5ceafb74fb6f2c21a','parent_url':'https://download.geofabrik.de/europe/bulgaria/bulgaria-261229.osm.pbf','zeitstand':'2026-12-29T21:22:51Z','lizenz':'ODbL 1.0','attribution':'© OpenStreetMap-Mitwirkende; Geofabrik-Extrakt'}
+          Path('fixture/BG-original-unresolved.json').write_bytes(canonical(raw))
+          print('FIXTURE',len(raw['elements']),hashlib.sha256(canonical(raw)).hexdigest())
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: BG-original-unresolved
+          path: fixture/
+          retention-days: 1
+          if-no-files-found: error
