@@ -1,0 +1,82 @@
+name: Estonia pinned water topology diagnosis (read only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/diagnose-ee-water.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: diagnose-ee-water-20261229
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch exact previously verified EE source
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          base=https://download.geofabrik.de/europe/estonia
+          pbf=estonia-261229.osm.pbf
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 256 "$base/$pbf.md5" -o source.md5
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 262144 "$base/estonia.poly" -o source.poly
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 125701178 "$base/$pbf" -o "$pbf"
+          python surface-v1/europe-pin.py EE "$pbf" source.poly source.md5 source-pin.json
+          echo '32f8da9fa96cb4289f4da54397d19a3b56381a1767515d7fbd0bd400b3eecb5c  estonia-261229.osm.pbf' | sha256sum -c -
+      - name: Diagnose all exact source relation failures (no geometry output or publication)
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          PYTHONPATH=surface-v1 python -u - <<'PY'
+          import json,collections
+          from pathlib import Path
+          from surface_plan import source_inventory,area_shape,closure
+          from surface_relations import polygons,chains,xy_ring,relation_members,inside
+          from shapely.geometry import Polygon,Point
+          from shapely.validation import explain_validity
+          from shapely import make_valid
+          roots,rels,ways,nodes=source_inventory(Path('estonia-261229.osm.pbf'))
+          wrefs={k:v['nodes'] for k,v in ways.items()}
+          xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
+          errors=collections.Counter()
+          for rid,r in sorted(roots.items()):
+              try:
+                  area_shape(polygons(r,wrefs,xy,rels))
+                  continue
+              except ValueError as exc:
+                  errors[str(exc)]+=1
+                  print('FAILURE',rid,repr(str(exc)),json.dumps(r['tags'],ensure_ascii=False),flush=True)
+              if sum(errors.values())>100:continue
+              mem=list(relation_members(r,rels))
+              print('MEMBERS',rid,json.dumps(mem),flush=True)
+              try:
+                  rings={}
+                  for role in ('outer','inner'):
+                      rr=chains([(m['ref'],wrefs[m['ref']]) for m in mem if m['type']=='way' and m['role']==role])
+                      rings[role]=[(ids,xy_ring(ids,xy)[0]) for ids in rr]
+                  outs=[(ids,pts,Polygon(pts)) for ids,pts in rings['outer']]
+                  for j,(ids,pts,hole) in enumerate([(ids,pts,Polygon(pts)) for ids,pts in rings['inner']]):
+                      if any(all(inside(p,o) for p in pts[:-1]) for _,o,_ in outs):continue
+                      print('UNASSIGNED_INNER',rid,j,'nodes',len(ids),'bounds',hole.bounds,'area',hole.area,'valid',hole.is_valid,explain_validity(hole),flush=True)
+                      for i,(oi,op,outer) in enumerate(outs):
+                          if not outer.envelope.intersects(hole.envelope):continue
+                          a,b=make_valid(outer),make_valid(hole)
+                          outside=b.difference(a);boundary=b.boundary.intersection(a.boundary)
+                          print('OUTER_CANDIDATE',rid,i,'bounds',outer.bounds,'area',outer.area,'valid',outer.is_valid,explain_validity(outer),'covers',a.covers(b),'contains',a.contains(b),'outside_area',outside.area,'outside_length',outside.length,'boundary_intersection',boundary.geom_type,'boundary_length',boundary.length,'shared_node_ids',sorted(set(ids)&set(oi))[:100],flush=True)
+                          rejected=[(nid,p,a.covers(Point(p)),a.boundary.distance(Point(p))) for nid,p in zip(ids[:-1],pts[:-1]) if not inside(p,op)]
+                          print('REJECTED_VERTICES',rid,i,'count',len(rejected),'sample',json.dumps(rejected[:30]),flush=True)
+                  print('CLOSURE',rid,sorted(closure(r,rels)),flush=True)
+              except Exception as diagnostic:
+                  print('DIAG_FAILURE',rid,repr(diagnostic),flush=True)
+          print('INVENTORY',len(roots),'FAILURES',json.dumps(errors),flush=True)
+          assert errors,'Expected known failure was not reproduced'
+          PY
