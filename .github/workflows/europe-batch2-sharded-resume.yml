@@ -1,0 +1,51 @@
+name: Europe batch 2 resume (verified BA → sharded HR → LT; audit only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/europe-batch2-sharded-resume.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: europe-batch2-20261229
+  cancel-in-progress: false
+jobs:
+  verify-ba:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: InterTakt/maps-europe
+    steps:
+      - name: Verify exact already audited EE, LV, BA and Croatia failure
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess
+          def api(path):return json.loads(subprocess.check_output(['gh','api',path],text=True))
+          repo='InterTakt/maps-europe';rid=52896476561
+          run=api(f'repos/{repo}/actions/runs/{rid}')
+          assert run['repository']['full_name'].lower()==repo.lower() and run['head_branch']=='main' and run['head_sha']=='24400055adee108d76cdfddc47d86f4fbedd1786' and run['path'].split('@')[0]=='.github/workflows/verify-ba-water-fix.yml'
+          assert run['status']=='completed' and run['conclusion']=='failure'
+          jobs=api(f'repos/{repo}/actions/runs/{rid}/jobs?per_page=100')['jobs']
+          for jid,name,state in [(163760743085,'verify','success'),(163761364439,'ba / stage','success'),(163772550068,'hr / stage','failure')]:
+              assert any(j['id']==jid and j['name']==name and j['conclusion']==state for j in jobs)
+          for aid,runid,cc,n,digest in [(18299144420,52890074082,'EE',122084688,'3a8e256d34cca86042215085053975a68d4f9fa93677eb5e1c1d8943e109adf1'),(18301415494,52892982613,'LV',112930394,'d1a0bf6f07ef79efdf6756bfceba8307bd54b4f79bcc636fcf4d0a4febabdba2'),(18303775130,52896476561,'BA',144877027,'0d6b709a39e1c1eda00b28b1ff92e6e1b8e398c486da7ac49cdde168159ebb96')]:
+              a=api(f'repos/{repo}/actions/artifacts/{aid}')
+              assert not a['expired'] and a['name']==cc+'-surface-europe-20261229' and a['size_in_bytes']==n and a['digest']=='sha256:'+digest and a['workflow_run']['id']==runid
+          print('Prior EE/LV/BA exact artifacts retained; only Croatia and Lithuania remain.')
+          PY
+  hr:
+    needs: verify-ba
+    if: needs.verify-ba.result == 'success'
+    uses: ./.github/workflows/map-europe-sharded-unit.yml
+    with:
+      country: HR
+  lt:
+    needs: hr
+    if: needs.hr.result == 'success'
+    uses: ./.github/workflows/map-europe-sharded-unit.yml
+    with:
+      country: LT
