@@ -7,7 +7,7 @@ from shapely.geometry import Polygon,MultiPolygon,box,Point
 from shapely.strtree import STRtree
 from shapely import make_valid
 from shapely.ops import unary_union
-from surface_relations import selected,kind,polygons,relation_members
+from surface_relations import selected,kind,polygons,relation_members,direct_positive_self_reference
 EDITION='surface-mp-v1'
 def need(ok,msg):
     if not ok:raise ValueError(msg)
@@ -21,6 +21,7 @@ def closure(r,rel,ancestors=()):
     result={rid}
     for m in r['members']:
         if m['type']=='relation':
+            if not ancestors and m['ref']==rid and direct_positive_self_reference(r):continue
             need(m['ref'] in rel,'Missing nested surface relation')
             result.update(closure(rel[m['ref']],rel,ancestors+(rid,)))
     return result
@@ -118,9 +119,13 @@ def plan_water(src,tiles,require_at=False):
     wrefs={k:v['nodes'] for k,v in ways.items()};xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
     rectangles=[box(*r['bbox']) for r in tiles];tree=STRtree(rectangles)
     rel_targets=collections.defaultdict(set);way_targets=collections.defaultdict(set);label_targets=collections.defaultdict(set)
-    per_tile=[set() for _ in tiles];repaired=[];special={};root_cells=0
+    per_tile=[set() for _ in tiles];repaired=[];identities=[];special={};root_cells=0
     for rid,r in sorted(roots.items()):
         pp=polygons(r,wrefs,xy,rels,duplicate_proof=prove_duplicate_hole);geom,fixed=area_shape(pp)
+        if direct_positive_self_reference(r):
+            need(not fixed and geom.is_valid and geom.area>0,'Identity reference requires independently valid explicit area')
+            identity=unary_union([geom,geom]);need(identity.equals(geom),'Identity reference changes exact area')
+            identities.append(rid)
         if fixed:repaired.append(rid)
         targets={int(i) for i in tree.query(geom,predicate='intersects')}
         if rid in (65901,32484):special[str(rid)]={'targets':len(targets),'parts':len(pp),'holes':sum(len(p['inner']) for p in pp),'bounds':list(geom.bounds)}
@@ -134,7 +139,7 @@ def plan_water(src,tiles,require_at=False):
     if require_at:
         need(len(roots)==1429 and len(rels)-len(roots)==1 and len(repaired)==13,'AT pinned preflight inventory changed')
         need('65901' in special and '32484' in special and all(v['targets']>0 for v in special.values()),'Known Vienna waterways absent')
-    proof={'edition':EDITION,'waterRelations':len(roots),'nestedRelations':len(rels)-len(roots),'memberWays':len(ways),'memberNodes':len(nodes),'rootCellMemberships':root_cells,'normalizedRelations':repaired,'special':special,'sourceSHA256':digest(src)}
+    proof={'edition':EDITION,'waterRelations':len(roots),'nestedRelations':len(rels)-len(roots),'memberWays':len(ways),'memberNodes':len(nodes),'rootCellMemberships':root_cells,'normalizedRelations':repaired,'positiveSelfReferences':identities,'special':special,'sourceSHA256':digest(src)}
     print('WATER PLAN',json.dumps(proof,ensure_ascii=False),'elapsed',round(time.monotonic()-t),flush=True)
     return {'roots':roots,'relations':rels,'ways':ways,'nodes':nodes,'rel_targets':rel_targets,'way_targets':way_targets,'label_targets':label_targets,'per_tile':per_tile,'proof':proof}
 def expected_tile(plan,k):
