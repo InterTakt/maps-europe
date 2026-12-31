@@ -1,0 +1,71 @@
+name: Estonia exact topology proof then stage only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-ee-water-fix.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-ee-water-fix-20261229
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'InterTakt/maps-europe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch exact previously verified EE source
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --no-cache-dir -r requirements.txt
+          base=https://download.geofabrik.de/europe/estonia
+          pbf=estonia-261229.osm.pbf
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 256 "$base/$pbf.md5" -o source.md5
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 262144 "$base/estonia.poly" -o source.poly
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 4 --retry-connrefused --retry-delay 4 --connect-timeout 20 --max-time 300 --max-filesize 125701178 "$base/$pbf" -o "$pbf"
+          python surface-v1/europe-pin.py EE "$pbf" source.poly source.md5 source-pin.json
+          echo '32f8da9fa96cb4289f4da54397d19a3b56381a1767515d7fbd0bd400b3eecb5c  estonia-261229.osm.pbf' | sha256sum -c -
+      - name: Verify all original Estonia geometries and corrected invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          PYTHONPATH=surface-v1 python -m unittest discover -s surface-v1 -p test_surface_stage.py
+          PYTHONPATH=surface-v1 python -u - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          from surface_plan import source_inventory,area_shape,canonical
+          from surface_relations import polygons
+          roots,rels,ways,nodes=source_inventory(Path('estonia-261229.osm.pbf'))
+          wrefs={k:v['nodes'] for k,v in ways.items()}
+          xy={k:(v['lon'],v['lat']) for k,v in nodes.items()}
+          assert len(roots)==1086
+          expected={1197650:3.845521189999814e-05,1788116:0.00034082346106456665,1788121:0.00022915598629996323}
+          seen=set()
+          repaired=[]
+          for rid,r in sorted(roots.items()):
+              before=hashlib.sha256(canonical(r)).hexdigest()
+              parts=polygons(r,wrefs,xy,rels)
+              g,fixed=area_shape(parts)
+              assert g.is_valid and not g.is_empty
+              assert before==hashlib.sha256(canonical(r)).hexdigest()
+              if fixed:repaired.append(rid)
+              if rid in expected:
+                  assert abs(g.area-expected[rid])<=max(1e-14,g.area*1e-8),(rid,g.area)
+                  seen.add(rid)
+                  print('EXACT CASE',rid,g.geom_type,g.area,'normalized',fixed,flush=True)
+          assert seen==set(expected)
+          print('VERIFIED',len(roots),'water relations; all valid, raw source unchanged; normalized',repaired,flush=True)
+          PY
+  ee:
+    needs: verify
+    if: needs.verify.result == 'success'
+    uses: ./.github/workflows/map-europe-unit.yml
+    with:
+      country: EE
