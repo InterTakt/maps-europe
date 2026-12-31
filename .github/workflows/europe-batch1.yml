@@ -1,4 +1,5 @@
 name: InterTakt Europe batch 1 (LU → ME → MK → AL)
+# Bounded retry for transient source TCP connection failure; source pins unchanged.
 on:
   push:
     branches: [main]
