@@ -40,6 +40,9 @@ def main(root,publish):
     path=staging/('manifest-v3-'+country.lower()+'.json');path.write_text(json.dumps(final,ensure_ascii=False,separators=(',',':'))+'\n',encoding='utf8')
     proof=json.loads((root/'v3-local-proof.json').read_text())
     require(proof['stageVerified'] and proof['public'] is False and proof['edition']=='surface-mp-v1' and proof['sourcePin']==pin and proof['country']==country and proof['wouldBeManifestSHA256']==sha(path) and proof['wouldBeManifestBytes']==path.stat().st_size,'V3 public manifest differs from independently verified dry stage')
+    if country=='SK' and proof.get('capital8kmSourceCoverage') is False:
+        with licence.open('a',encoding='utf8') as f:
+            f.write('Slowakei: Teilabdeckung; der 8-km-Quellabdeckungsnachweis für Bratislava ist nicht erfüllt. Keine Zusage für vollständiges Stadtgebiet oder Spielstart.\n')
     rels={}
     for tag,es in sorted(groups.items()):
         paths={e['file']:root/'assets'/e['file'] for e in es};paths[licence.name]=licence;wanted={e['file']:e for e in es};wanted[licence.name]=v1.expected_from_file(licence)
